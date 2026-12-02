@@ -31,6 +31,26 @@ func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 	c := convertCheck{source: source}
 	if role == "project" {
 		c.checkProjectKV(node)
+		c.checkProjectAI(node)
+		seen := map[string]bool{}
+		for _, entry := range pairs(node) {
+			if entry.name == "capabilities" {
+				if seen[entry.name] {
+					c.refuse(entry.name, "capabilities is declared twice")
+				}
+				seen[entry.name] = true
+				if entry.node.Kind != yaml.MappingNode {
+					c.refuse(entry.name, "capabilities must map names to reviewed identifiers")
+				}
+				names := map[string]bool{}
+				for _, capability := range pairs(entry.node) {
+					if capability.key.Tag != "!!str" || !lowerSnake.MatchString(capability.name) || names[capability.name] || capability.node.Tag != "!!str" {
+						c.refuse("capabilities."+capability.name, "capabilities must map unique lower_snake_case names to strings")
+					}
+					names[capability.name] = true
+				}
+			}
+		}
 	}
 	c.walk(node, "", context)
 	return c.refusals
@@ -234,6 +254,43 @@ func (c *convertCheck) checkProjectKV(node *yaml.Node) {
 			}
 			if store.node.Kind != yaml.ScalarNode || store.node.Tag != "!!str" {
 				c.refuse(path, "kv store kinds must be strings")
+			}
+		}
+	}
+}
+
+func (c *convertCheck) checkProjectAI(node *yaml.Node) {
+	seen := false
+	for _, entry := range pairs(node) {
+		if entry.name != "ai" {
+			continue
+		}
+		if seen {
+			c.refuse("ai", "ai is declared twice")
+			return
+		}
+		seen = true
+		if entry.node.Kind != yaml.MappingNode || len(entry.node.Content) == 0 {
+			c.refuse("ai", "ai must contain a named connection")
+			continue
+		}
+		names := map[string]bool{}
+		for _, connection := range pairs(entry.node) {
+			path := "ai." + connection.name
+			if connection.key.Tag != "!!str" || !lowerSnake.MatchString(connection.name) || names[connection.name] {
+				c.refuse(path, "AI connection names must be unique and use lower_snake_case")
+			}
+			names[connection.name] = true
+			fields := fields(connection.node)
+			if len(connection.node.Content) != 4 || len(fields) != 2 {
+				c.refuse(path, "AI connections must declare provider and snapshot")
+				continue
+			}
+			for _, name := range []string{"provider", "snapshot"} {
+				field := fields[name]
+				if field == nil || field.Tag != "!!str" || field.Value == "" {
+					c.refuse(path+"."+name, "AI connection fields must be nonempty strings declared once")
+				}
 			}
 		}
 	}

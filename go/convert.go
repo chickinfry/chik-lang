@@ -200,6 +200,22 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 		fmt.Fprintf(&out, "  }%s\n", trailingComment(entry.node))
 		out.WriteString(footComments(entry.key, "  "))
 	}
+	if ai := top["ai"]; ai != nil {
+		out.WriteString(commentFor(mapping, "ai", "  "))
+		out.WriteString("  ai: {\n")
+		for _, connection := range pairs(ai) {
+			out.WriteString(commentLines(connection.key, "    "))
+			fmt.Fprintf(&out, "    %s: {\n", connection.name)
+			for _, field := range pairs(connection.node) {
+				out.WriteString(commentLines(field.key, "      "))
+				fmt.Fprintf(&out, "      %s: %q,%s\n", field.name, field.node.Value, trailingComment(field.node))
+				out.WriteString(footComments(field.key, "      "))
+			}
+			out.WriteString("    },\n")
+			out.WriteString(footComments(connection.key, "    "))
+		}
+		out.WriteString("  }\n")
+	}
 	out.WriteString(commentFor(mapping, "vault", "  "))
 	if vault, ok := scalar(top["vault"]); ok && vault != "" {
 		fmt.Fprintf(&out, "  vault: %q\n", vault)
@@ -209,6 +225,16 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 	out.WriteString(commentFor(mapping, "realtime", "  "))
 	if realtime, ok := scalar(top["realtime"]); ok && realtime != "" {
 		fmt.Fprintf(&out, "  realtime: %q\n", realtime)
+	}
+	if capabilities := top["capabilities"]; capabilities != nil {
+		out.WriteString(commentFor(mapping, "capabilities", "  "))
+		out.WriteString("  capabilities: {\n")
+		for _, entry := range pairs(capabilities) {
+			out.WriteString(commentLines(entry.key, "    "))
+			fmt.Fprintf(&out, "    %s: %q,%s\n", entry.name, entry.node.Value, trailingComment(entry.node))
+			out.WriteString(footComments(entry.key, "    "))
+		}
+		out.WriteString("  }\n")
 	}
 	out.WriteString("}\n")
 	return out.String(), nil
