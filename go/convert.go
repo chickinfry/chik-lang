@@ -35,6 +35,7 @@ func Convert(role string, data []byte) (string, []Diagnostic) {
 		for _, r := range refusals {
 			diagnostics = append(diagnostics, Diagnostic{
 				Code: CodeConvertUnsupported, Severity: "error", Path: r.path, Message: r.message,
+				Range: r.span,
 			})
 		}
 		return "", diagnostics
@@ -163,15 +164,18 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 			fmt.Fprintf(&out, "  storage: { %s }\n", strings.Join(names, ", "))
 		}
 	}
-	if kv := top["kv"]; kv != nil {
-		out.WriteString(commentFor(mapping, "kv", "  "))
-		out.WriteString("  kv: {\n")
-		for _, store := range pairs(kv) {
+	for _, entry := range pairs(mapping) {
+		if entry.name != "kv" {
+			continue
+		}
+		out.WriteString(commentLines(entry.key, "  "))
+		fmt.Fprintf(&out, "  kv: {%s\n", trailingComment(entry.key))
+		for _, store := range pairs(entry.node) {
 			out.WriteString(commentLines(store.key, "    "))
 			fmt.Fprintf(&out, "    %s: %q,%s\n", store.name, store.node.Value, trailingComment(store.node))
 			out.WriteString(footComments(store.key, "    "))
 		}
-		out.WriteString("  }\n")
+		fmt.Fprintf(&out, "  }%s\n", trailingComment(entry.node))
 	}
 	out.WriteString(commentFor(mapping, "vault", "  "))
 	if vault, ok := scalar(top["vault"]); ok && vault != "" {

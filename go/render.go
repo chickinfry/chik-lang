@@ -126,12 +126,21 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				continue
 			}
 			kv.WriteString("kv:\n")
+			seen := map[string]bool{}
 			for _, pair := range value.Children {
+				if seen[pair.Name] {
+					return entryError(file, pair, fmt.Sprintf("kv store %q is declared twice", pair.Name))
+				}
+				seen[pair.Name] = true
 				kind := child(pair, 0)
-				if kind == nil || kind.Kind != NodeTypeRef {
+				if kind == nil || kind.Kind != NodeTypeRef || len(kind.Tokens) != 1 {
 					return entryError(file, pair, "kv store kinds must be strings")
 				}
-				fmt.Fprintf(&kv, "  %q: %s\n", pair.Name, quoteIfString(kind))
+				token := kind.Tokens[0]
+				if token.Kind != String && (token.Kind != Ident || token.Text == "true" || token.Text == "false" || token.Text == "null") {
+					return entryError(file, pair, "kv store kinds must be strings")
+				}
+				fmt.Fprintf(&kv, "  %q: %q\n", pair.Name, token.Text)
 			}
 		case "vault":
 			if value, ok := scalarOf(child(entry, 0)); ok {

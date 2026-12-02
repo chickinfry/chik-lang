@@ -13,6 +13,7 @@ import (
 type refusal struct {
 	path    string
 	message string
+	span    Range
 }
 
 // checkConvertible walks the document and collects every construct with no
@@ -125,12 +126,24 @@ func (c *convertCheck) checkProjectKV(node *yaml.Node) {
 			c.refuse("kv", "kv must map store names to kinds")
 			continue
 		}
+		seenStores := map[string]bool{}
 		for _, store := range pairs(entry.node) {
 			path := "kv." + store.name
 			if store.key.Kind != yaml.ScalarNode || store.key.Tag != "!!str" {
 				c.refuse("kv", "kv store names must be strings")
 			} else if !lowerSnake.MatchString(store.name) {
 				c.refuse(path, "kv store names must use lower_snake_case")
+			} else if seenStores[store.name] {
+				c.refusals = append(c.refusals, refusal{
+					path:    path,
+					message: fmt.Sprintf("kv store %q is declared twice", store.name),
+					span: Range{
+						Start: Pos{Line: store.key.Line, Column: store.key.Column},
+						End:   Pos{Line: store.key.Line, Column: store.key.Column + len(store.name)},
+					},
+				})
+			} else {
+				seenStores[store.name] = true
 			}
 			if store.node.Kind != yaml.ScalarNode || store.node.Tag != "!!str" {
 				c.refuse(path, "kv store kinds must be strings")

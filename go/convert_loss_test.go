@@ -53,6 +53,43 @@ func TestConvertKeepsColumnDefault(t *testing.T) {
 	}
 }
 
+func TestConvertKeepsKVSectionComments(t *testing.T) {
+	for _, test := range []struct {
+		name, source string
+		comments     []string
+	}{
+		{"block", "kv: # section note\n  menu: results # store note\n", []string{"section note", "store note"}},
+		{"flow", "kv: {menu: results} # section note\n", []string{"section note"}},
+		{"empty", "kv: {} # section note\n", []string{"section note"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := []byte("project: {name: demo}\n" + test.source)
+			converted, diagnostics := Convert("project", source)
+			if len(diagnostics) != 0 {
+				t.Fatalf("refused: %+v", diagnostics)
+			}
+			for _, comment := range test.comments {
+				if strings.Count(converted, "// "+comment) != 1 {
+					t.Fatalf("expected comment %q once:\n%s", comment, converted)
+				}
+			}
+			assertRenderedYAML(t, "project", converted, source)
+		})
+	}
+}
+
+func TestConvertRefusesDuplicateKVStore(t *testing.T) {
+	output, diagnostics := Convert("project", []byte("kv:\n  menu: results\n  menu: counters\n"))
+	if output != "" || len(diagnostics) != 1 {
+		t.Fatalf("Convert = %q, %+v", output, diagnostics)
+	}
+	diagnostic := diagnostics[0]
+	if diagnostic.Path != "kv.menu" || diagnostic.Range.Start != (Pos{Line: 3, Column: 3}) ||
+		!strings.Contains(diagnostic.Message, `kv store "menu" is declared twice`) {
+		t.Fatalf("diagnostic does not identify the second store: %+v", diagnostic)
+	}
+}
+
 func TestConvertKeepsNamesThatMatchSettings(t *testing.T) {
 	for _, test := range []struct {
 		role   string
