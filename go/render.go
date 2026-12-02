@@ -48,10 +48,14 @@ func ToYAML(file *File) ([]byte, error) {
 // mapping for, which is a declaration error rather than something to drop. The
 // entry's own range is reported so a reader can find the line.
 func unknownEntry(file *File, entry *Node) error {
+	return entryError(file, entry, fmt.Sprintf("%s has no YAML form", entry.Name))
+}
+
+func entryError(file *File, entry *Node, message string) error {
 	return &Error{
 		Diagnostics: []Diagnostic{{
 			Code: CodeConvertUnsupported, Severity: "error", File: file.Path,
-			Path: entry.Path, Message: fmt.Sprintf("%s has no YAML form", entry.Name),
+			Path: entry.Path, Message: message,
 			// The name alone is underlined; the value can be several lines and
 			// does not need to be read to fix this.
 			Range: Range{
@@ -86,12 +90,12 @@ func scalarOf(node *Node) (string, bool) {
 }
 
 // renderProject writes the project file's YAML form. The YAML places name
-// under project, storage, vault, and capabilities at the top level, and the
+// under project, storage, KV, vault, and capabilities at the top level, and the
 // server and clients under generation, so each part is collected on its own and
 // joined in that order. Writing keys as they appear would nest a key under
 // whichever section the previous key opened.
 func renderProject(file *File, out *strings.Builder, block *Node) error {
-	var project, storage, server, clients, vault, realtime, capabilities strings.Builder
+	var project, storage, kv, server, clients, vault, realtime, capabilities strings.Builder
 	for _, entry := range block.Children {
 		switch entry.Name {
 		case "name":
@@ -108,6 +112,26 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 			storage.WriteString("storage:\n")
 			for _, pair := range child(entry, 0).Children {
 				fmt.Fprintf(&storage, "  %s: %s\n", pair.Name, quoteIfString(child(pair, 0)))
+			}
+		case "kv":
+			if kv.Len() != 0 {
+				return entryError(file, entry, "kv is declared twice")
+			}
+			value := child(entry, 0)
+			if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
+				return entryError(file, entry, "kv must map store names to kinds")
+			}
+			if len(value.Children) == 0 {
+				kv.WriteString("kv: {}\n")
+				continue
+			}
+			kv.WriteString("kv:\n")
+			for _, pair := range value.Children {
+				kind := child(pair, 0)
+				if kind == nil || kind.Kind != NodeTypeRef {
+					return entryError(file, pair, "kv store kinds must be strings")
+				}
+				fmt.Fprintf(&kv, "  %q: %s\n", pair.Name, quoteIfString(kind))
 			}
 		case "vault":
 			if value, ok := scalarOf(child(entry, 0)); ok {
@@ -180,6 +204,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 	out.WriteString("project:\n")
 	out.WriteString(project.String())
 	out.WriteString(storage.String())
+	out.WriteString(kv.String())
 	if server.Len() != 0 || clients.Len() != 0 {
 		out.WriteString("generation:\n")
 		if server.Len() != 0 {

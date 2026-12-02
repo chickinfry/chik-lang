@@ -24,6 +24,9 @@ func checkConvertible(role string, node *yaml.Node) []refusal {
 		context = apiDocument
 	}
 	var c convertCheck
+	if role == "project" {
+		c.checkProjectKV(node)
+	}
 	c.walk(node, "", context)
 	return c.refusals
 }
@@ -104,6 +107,35 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 	case yaml.AliasNode:
 		c.refuse(path, "an alias has no .chik form")
+	}
+}
+
+func (c *convertCheck) checkProjectKV(node *yaml.Node) {
+	seen := false
+	for _, entry := range pairs(node) {
+		if entry.name != "kv" {
+			continue
+		}
+		if seen {
+			c.refuse("kv", "kv is declared twice")
+			return
+		}
+		seen = true
+		if entry.node.Kind != yaml.MappingNode {
+			c.refuse("kv", "kv must map store names to kinds")
+			continue
+		}
+		for _, store := range pairs(entry.node) {
+			path := "kv." + store.name
+			if store.key.Kind != yaml.ScalarNode || store.key.Tag != "!!str" {
+				c.refuse("kv", "kv store names must be strings")
+			} else if !lowerSnake.MatchString(store.name) {
+				c.refuse(path, "kv store names must use lower_snake_case")
+			}
+			if store.node.Kind != yaml.ScalarNode || store.node.Tag != "!!str" {
+				c.refuse(path, "kv store kinds must be strings")
+			}
+		}
 	}
 }
 

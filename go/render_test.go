@@ -79,6 +79,17 @@ func TestProjectStorageAndVaultRenderAtTheTopLevel(t *testing.T) {
 	}
 }
 
+func TestProjectRefusesNonMapKV(t *testing.T) {
+	file := Parse("chik/project.chik", "project { kv: [\"results\"] }")
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	data, err := ToYAML(file)
+	if len(data) != 0 || err == nil || !strings.Contains(err.Error(), "kv must map store names to kinds") {
+		t.Fatalf("ToYAML = %q, %v", data, err)
+	}
+}
+
 // TestOperationParametersShareOneInputMapping pins the YAML input shape: one
 // input mapping per operation no matter how many parameters it takes. Opening
 // the mapping per parameter repeats the key, which YAML rejects.

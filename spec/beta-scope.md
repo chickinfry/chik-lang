@@ -18,6 +18,7 @@ project {
   clients: ["go", "typescript"]
   secrets: ["API_KEY"]
   storage: { assets: "s3" }
+  kv: { menu: "results", rate: "counters" }
   vault: "chickinfry"
   realtime: "chickinfry"
 }
@@ -30,6 +31,7 @@ project {
 | `generation.server.secrets` | `secrets: ["..."]` |
 | `generation.clients` | `clients: ["..."]` |
 | `storage.<name>` | `storage: { name: "s3" }` |
+| `kv.<name>` | `kv: { name: "results" }` |
 | `vault` | `vault: "chickinfry"` |
 | `realtime` | `realtime: "chickinfry"` |
 

@@ -163,6 +163,16 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 			fmt.Fprintf(&out, "  storage: { %s }\n", strings.Join(names, ", "))
 		}
 	}
+	if kv := top["kv"]; kv != nil {
+		out.WriteString(commentFor(mapping, "kv", "  "))
+		out.WriteString("  kv: {\n")
+		for _, store := range pairs(kv) {
+			out.WriteString(commentLines(store.key, "    "))
+			fmt.Fprintf(&out, "    %s: %q,%s\n", store.name, store.node.Value, trailingComment(store.node))
+			out.WriteString(footComments(store.key, "    "))
+		}
+		out.WriteString("  }\n")
+	}
 	out.WriteString(commentFor(mapping, "vault", "  "))
 	if vault, ok := scalar(top["vault"]); ok && vault != "" {
 		fmt.Fprintf(&out, "  vault: %q\n", vault)

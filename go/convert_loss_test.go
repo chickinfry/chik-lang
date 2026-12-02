@@ -16,6 +16,10 @@ func TestConvertRefusesLoss(t *testing.T) {
 		{"operation method", "api", "services:\n  s:\n    operations:\n      o:\n        method: GET\n", "method"},
 		{name: "operation price", role: "api", source: "services:\n  s:\n    operations:\n      o:\n        price: { amount: 0.50, currency: usd }\n", want: "price"},
 		{"not a mapping", "project", "- one\n", "not a mapping"},
+		{"KV list", "project", "kv: [results]\n", "kv must map store names to kinds"},
+		{"null KV name", "project", "kv: {null: results}\n", "kv store names must be strings"},
+		{"non-string KV kind", "project", "kv: {menu: true}\n", "kv store kinds must be strings"},
+		{"duplicate KV map", "project", "kv: {menu: results}\nkv: {rate: counters}\n", "kv is declared twice"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -82,6 +86,9 @@ generation:
   clients: [go, typescript]
 storage:
   method: s3
+kv:
+  menu: results
+  "null": counters
 vault: chickinfry
 `},
 	} {
