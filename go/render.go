@@ -158,8 +158,9 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				fmt.Fprintf(&realtime, "realtime: %s\n", value)
 			}
 		case "web_push":
-			value, _ := scalarOf(child(entry, 0))
-			if value != "true" && value != "false" {
+			literal := child(entry, 0)
+			value, _ := scalarOf(literal)
+			if literal == nil || literal.Kind != NodeTypeRef || (value != "true" && value != "false") {
 				return entryError(file, entry, "web_push must be true or false")
 			}
 			if webPush.Len() != 0 {

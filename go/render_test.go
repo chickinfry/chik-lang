@@ -100,6 +100,11 @@ func TestProjectWebPushRoundTrips(t *testing.T) {
 			t.Fatalf("rendered invalid value %q", value)
 		}
 	}
+	for _, value := range []string{`true { extra: "ignored" }`, "false {}"} {
+		if _, err := ToYAML(Parse("chik/project.chik", "project { web_push: "+value+" }")); err == nil {
+			t.Errorf("rendered invalid value %q", value)
+		}
+	}
 }
 
 func TestInternalOperationRoundTrips(t *testing.T) {
