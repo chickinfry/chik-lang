@@ -91,6 +91,16 @@ func TestConvertRefusesDuplicateKV(t *testing.T) {
 			Range{Start: Pos{Line: 3, Column: 1}, End: Pos{Line: 3, Column: 3}}},
 		{"store", "kv:\n  menu: results\n  menu: counters\n", "kv.menu", `kv store "menu" is declared twice`,
 			Range{Start: Pos{Line: 3, Column: 3}, End: Pos{Line: 3, Column: 7}}},
+		{"quoted section", "project: {name: demo}\nkv: {menu: results}\n\"kv\": {rate: counters}\n", "kv", "kv is declared twice",
+			Range{Start: Pos{Line: 3, Column: 1}, End: Pos{Line: 3, Column: 5}}},
+		{"escaped store", "project: {name: demo}\nkv:\n  menu: results\n  \"m\\u0065nu\": counters\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 4, Column: 3}, End: Pos{Line: 4, Column: 14}}},
+		{"single-quoted store after a multibyte character", "kv: {menu: '🐣', 'menu': counters}\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 1, Column: 17}, End: Pos{Line: 1, Column: 23}}},
+		{"multiline store with a tag", "kv:\r\n  menu: results\r\n  ? !!str\t\"m\\\r\n    enu\"\r\n  : counters\r\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 3, Column: 5}, End: Pos{Line: 4, Column: 9}}},
+		{"block scalar store", "kv:\n  menu: results\n  ? |-\n    menu\n  : counters\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 3, Column: 5}, End: Pos{Line: 5, Column: 1}}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			output, diagnostics := Convert("project", []byte(test.source))

@@ -31,7 +31,7 @@ func Convert(role string, data []byte) (string, []Diagnostic) {
 			Message: "extensions.yml is retired; use ConvertExtensions to move it into project.chik",
 		}}
 	}
-	if refusals := checkConvertible(role, mapping); len(refusals) != 0 {
+	if refusals := checkConvertible(role, mapping, data); len(refusals) != 0 {
 		diagnostics := make([]Diagnostic, 0, len(refusals))
 		for _, r := range refusals {
 			diagnostics = append(diagnostics, Diagnostic{
