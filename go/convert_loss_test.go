@@ -16,6 +16,10 @@ func TestConvertRefusesLoss(t *testing.T) {
 		{"operation method", "api", "services:\n  s:\n    operations:\n      o:\n        method: GET\n", "method"},
 		{name: "operation price", role: "api", source: "services:\n  s:\n    operations:\n      o:\n        price: { amount: 0.50, currency: usd }\n", want: "price"},
 		{"not a mapping", "project", "- one\n", "not a mapping"},
+		{"KV list", "project", "kv: [results]\n", "kv must map store names to kinds"},
+		{"null KV name", "project", "kv: {null: results}\n", "kv store names must be strings"},
+		{"non-string KV kind", "project", "kv: {menu: true}\n", "kv store kinds must be strings"},
+		{"invalid generated string", "project", "project: {name: \"\\u0000\"}\n", "cannot express"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -47,6 +51,80 @@ func TestConvertKeepsColumnDefault(t *testing.T) {
 	if !strings.Contains(output, "default: { kind: uuid }") {
 		t.Fatalf("default lost:\n%s", output)
 	}
+}
+
+func TestConvertKeepsKVSectionComments(t *testing.T) {
+	for _, test := range []struct {
+		name, source string
+		comments     []string
+	}{
+		{"block", "kv: # section note\n  menu: results # store note\n", []string{"section note", "store note"}},
+		{"flow", "kv: {menu: results} # section note\n", []string{"section note"}},
+		{"empty", "kv: {} # section note\n", []string{"section note"}},
+		{"mapping value", "kv:\n  # before mapping\n  {menu: results}\n", []string{"before mapping"}},
+		{"store value", "kv:\n  menu:\n    # before value\n    results\n", []string{"before value"}},
+		{"store key line", "kv:\n  menu: # after key\n    results\n", []string{"after key"}},
+		{"foot", "kv:\n  menu: results\n  # after store\n# after section\n", []string{"after store", "after section"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			source := []byte("project: {name: demo}\n" + test.source)
+			converted, diagnostics := Convert("project", source)
+			if len(diagnostics) != 0 {
+				t.Fatalf("refused: %+v", diagnostics)
+			}
+			for _, comment := range test.comments {
+				if strings.Count(converted, "// "+comment) != 1 {
+					t.Fatalf("expected comment %q once:\n%s", comment, converted)
+				}
+			}
+			assertRenderedYAML(t, "project", converted, source)
+		})
+	}
+}
+
+func TestConvertRefusesDuplicateKV(t *testing.T) {
+	for _, test := range []struct {
+		name, source, path, message string
+		span                        Range
+	}{
+		{"section", "project: {name: demo}\nkv: {menu: results}\nkv: {rate: counters}\n", "kv", "kv is declared twice",
+			Range{Start: Pos{Line: 3, Column: 1}, End: Pos{Line: 3, Column: 3}}},
+		{"store", "kv:\n  menu: results\n  menu: counters\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 3, Column: 3}, End: Pos{Line: 3, Column: 7}}},
+		{"quoted section", "project: {name: demo}\nkv: {menu: results}\n\"kv\": {rate: counters}\n", "kv", "kv is declared twice",
+			Range{Start: Pos{Line: 3, Column: 1}, End: Pos{Line: 3, Column: 5}}},
+		{"escaped store", "project: {name: demo}\nkv:\n  menu: results\n  \"m\\u0065nu\": counters\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 4, Column: 3}, End: Pos{Line: 4, Column: 14}}},
+		{"single-quoted store after a multibyte character", "kv: {menu: '🐣', 'menu': counters}\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 1, Column: 17}, End: Pos{Line: 1, Column: 23}}},
+		{"multiline store with a tag", "kv:\r\n  menu: results\r\n  ? !!str\t\"m\\\r\n    enu\"\r\n  : counters\r\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 3, Column: 5}, End: Pos{Line: 4, Column: 9}}},
+		{"block scalar store", "kv:\n  menu: results\n  ? |-\n    menu\n  : counters\n", "kv.menu", `kv store "menu" is declared twice`,
+			Range{Start: Pos{Line: 3, Column: 5}, End: Pos{Line: 5, Column: 1}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			output, diagnostics := Convert("project", []byte(test.source))
+			if output != "" || len(diagnostics) != 1 {
+				t.Fatalf("Convert = %q, %+v", output, diagnostics)
+			}
+			diagnostic := diagnostics[0]
+			if diagnostic.Code != CodeConvertUnsupported || diagnostic.Path != test.path ||
+				diagnostic.Range != test.span || diagnostic.Message != test.message {
+				t.Fatalf("diagnostic does not identify the second %s: %+v", test.name, diagnostic)
+			}
+		})
+	}
+}
+
+func TestConvertKeepsKVStringKinds(t *testing.T) {
+	source := []byte(`project: {name: demo}
+kv: {menu: "\u0000\a\v\n\"\\\u2028🐣", rate: "true"}
+`)
+	converted, diagnostics := Convert("project", source)
+	if len(diagnostics) != 0 {
+		t.Fatalf("refused: %+v", diagnostics)
+	}
+	assertRenderedYAML(t, "project", converted, source)
 }
 
 func TestConvertKeepsNamesThatMatchSettings(t *testing.T) {
@@ -82,6 +160,9 @@ generation:
   clients: [go, typescript]
 storage:
   method: s3
+kv:
+  menu: results
+  "null": counters
 vault: chickinfry
 `},
 	} {

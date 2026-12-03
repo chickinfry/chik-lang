@@ -2,8 +2,12 @@ package chiklang
 
 import (
 	"fmt"
+	"strings"
+	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
+	"golang.org/x/text/encoding/unicode"
+	"golang.org/x/text/transform"
 )
 
 // refusal reports a declaration the converter cannot express without loss.
@@ -13,23 +17,29 @@ import (
 type refusal struct {
 	path    string
 	message string
+	span    Range
 }
 
 // checkConvertible walks the document and collects every construct with no
 // .chik form. It runs before rendering so a refusal never leaves a partial
 // result.
-func checkConvertible(role string, node *yaml.Node) []refusal {
+func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 	var context apiMapping
 	if role == "api" {
 		context = apiDocument
 	}
-	var c convertCheck
+	c := convertCheck{source: source}
+	if role == "project" {
+		c.checkProjectKV(node)
+	}
 	c.walk(node, "", context)
 	return c.refusals
 }
 
 type convertCheck struct {
 	refusals []refusal
+	source   []byte
+	lines    []string
 }
 
 type apiMapping int
@@ -78,6 +88,94 @@ func (c *convertCheck) refuse(path, message string) {
 	c.refusals = append(c.refusals, refusal{path: path, message: message})
 }
 
+func (c *convertCheck) refuseKey(path, message string, key *yaml.Node) {
+	c.refusals = append(c.refusals, refusal{
+		path:    path,
+		message: message,
+		span: Range{
+			Start: Pos{Line: key.Line, Column: key.Column},
+			End:   c.kvKeyEnd(key),
+		},
+	})
+}
+
+var yamlLineBreaks = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\u0085", "\n", "\u2028", "\n", "\u2029", "\n")
+
+// YAML nodes expose the start mark and decoded value. Recover the end mark for
+// a KV name, whose decoded spelling contains only ASCII letters, digits and underscores.
+func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
+	start := Pos{Line: key.Line, Column: key.Column}
+	if c.lines == nil {
+		decoder := unicode.BOMOverride(unicode.UTF8.NewDecoder())
+		source, _, err := transform.Bytes(decoder, c.source)
+		if err != nil {
+			return start
+		}
+		c.lines = strings.Split(yamlLineBreaks.Replace(string(source)), "\n")
+	}
+
+	lineNumber := start.Line
+	if lineNumber < 1 || lineNumber > len(c.lines) {
+		return start
+	}
+	offset, _ := offsetOf(c.lines[lineNumber-1], Pos{Line: 1, Column: key.Column})
+	rest := c.lines[lineNumber-1][offset:]
+	for strings.HasPrefix(rest, "&") || strings.HasPrefix(rest, "!") {
+		if i := strings.IndexAny(rest, " \t"); i >= 0 {
+			rest = strings.TrimLeft(rest[i:], " \t")
+		} else {
+			rest = ""
+		}
+		for rest == "" || strings.HasPrefix(rest, "#") {
+			lineNumber++
+			if lineNumber > len(c.lines) {
+				return start
+			}
+			rest = strings.TrimLeft(c.lines[lineNumber-1], " \t")
+		}
+	}
+
+	width := len(key.Value)
+	switch {
+	case key.Style&(yaml.SingleQuotedStyle|yaml.DoubleQuotedStyle) != 0:
+		// A quote inside the token would decode to a character forbidden in a KV name.
+		if rest == "" || (rest[0] != '\'' && rest[0] != '"') {
+			return start
+		}
+		quote := rest[0]
+		width = 1
+		for {
+			if end := strings.IndexByte(rest[width:], quote); end >= 0 {
+				width += end + 1
+				break
+			}
+			lineNumber++
+			if lineNumber > len(c.lines) {
+				return start
+			}
+			rest = c.lines[lineNumber-1]
+			width = 0
+		}
+	case key.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
+		// A block spelling of a KV name has one content line, followed by any chomped breaks.
+		lineNumber++
+		if lineNumber == len(c.lines) {
+			return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1])}
+		}
+		for lineNumber < len(c.lines) && strings.Trim(c.lines[lineNumber], " ") == "" {
+			lineNumber++
+		}
+		return Pos{Line: min(lineNumber+1, len(c.lines)), Column: 1}
+	case key.Kind == yaml.AliasNode:
+		width++
+	}
+	if width > len(rest) {
+		return start
+	}
+	end := len(c.lines[lineNumber-1]) - len(rest) + width
+	return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1][:end])}
+}
+
 // walk rejects aliases in any role and unsupported settings in API declarations.
 func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	if node == nil {
@@ -104,6 +202,40 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 	case yaml.AliasNode:
 		c.refuse(path, "an alias has no .chik form")
+	}
+}
+
+func (c *convertCheck) checkProjectKV(node *yaml.Node) {
+	seen := false
+	for _, entry := range pairs(node) {
+		if entry.name != "kv" {
+			continue
+		}
+		if seen {
+			c.refuseKey("kv", "kv is declared twice", entry.key)
+			return
+		}
+		seen = true
+		if entry.node.Kind != yaml.MappingNode {
+			c.refuse("kv", "kv must map store names to kinds")
+			continue
+		}
+		seenStores := map[string]bool{}
+		for _, store := range pairs(entry.node) {
+			path := "kv." + store.name
+			if store.key.Kind != yaml.ScalarNode || store.key.Tag != "!!str" {
+				c.refuse("kv", "kv store names must be strings")
+			} else if !lowerSnake.MatchString(store.name) {
+				c.refuse(path, "kv store names must use lower_snake_case")
+			} else if seenStores[store.name] {
+				c.refuseKey(path, fmt.Sprintf("kv store %q is declared twice", store.name), store.key)
+			} else {
+				seenStores[store.name] = true
+			}
+			if store.node.Kind != yaml.ScalarNode || store.node.Tag != "!!str" {
+				c.refuse(path, "kv store kinds must be strings")
+			}
+		}
 	}
 }
 

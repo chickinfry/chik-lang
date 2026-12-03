@@ -1,6 +1,7 @@
 package chiklang
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -77,6 +78,51 @@ func TestProjectStorageAndVaultRenderAtTheTopLevel(t *testing.T) {
 			t.Fatalf("converted YAML lacks %q:\n%s", want, data)
 		}
 	}
+}
+
+func TestProjectRefusesNonMapKV(t *testing.T) {
+	file := Parse("chik/project.chik", "project { kv: [\"results\"] }")
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	data, err := ToYAML(file)
+	if len(data) != 0 || err == nil || !strings.Contains(err.Error(), "kv must map store names to kinds") {
+		t.Fatalf("ToYAML = %q, %v", data, err)
+	}
+}
+
+func TestProjectRefusesInvalidKV(t *testing.T) {
+	for _, test := range []struct {
+		name, stores, message string
+		line                  int
+	}{
+		{"duplicate", "    menu: results,\n    menu: counters", `kv store "menu" is declared twice`, 4},
+		{"true", "    menu: true", "kv store kinds must be strings", 3},
+		{"false", "    menu: false", "kv store kinds must be strings", 3},
+		{"number", "    menu: 42", "kv store kinds must be strings", 3},
+		{"null", "    menu: null", "kv store kinds must be strings", 3},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			file := Parse("chik/project.chik", "project {\n  kv: {\n"+test.stores+"\n  }\n}\n")
+			if len(file.Diagnostics) != 0 {
+				t.Fatalf("diagnostics: %+v", file.Diagnostics)
+			}
+			data, err := ToYAML(file)
+			renderError, ok := errors.AsType[*Error](err)
+			if len(data) != 0 || !ok || len(renderError.Diagnostics) != 1 {
+				t.Fatalf("ToYAML = %q, %v", data, err)
+			}
+			diagnostic := renderError.Diagnostics[0]
+			if diagnostic.Range.Start != (Pos{Line: test.line, Column: 5}) || diagnostic.Message != test.message {
+				t.Fatalf("diagnostic does not identify the invalid store: %+v", diagnostic)
+			}
+		})
+	}
+}
+
+func TestProjectRendersKVKindsAsStrings(t *testing.T) {
+	assertRenderedYAML(t, "project", `project { name: demo; kv: { menu: results, other: "true" } }`,
+		[]byte("project: {name: demo}\nkv: {menu: results, other: 'true'}\n"))
 }
 
 // TestOperationParametersShareOneInputMapping pins the YAML input shape: one
