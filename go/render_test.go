@@ -125,6 +125,69 @@ func TestProjectRendersKVKindsAsStrings(t *testing.T) {
 		[]byte("project: {name: demo}\nkv: {menu: results, other: 'true'}\n"))
 }
 
+func TestProjectRendersNamedAIConnection(t *testing.T) {
+	source := `project {
+  name: "demo"
+  ai: { primary: { provider: "gateway", snapshot: "chik/ai/model\udb40\udc01.json" } }
+  capabilities: { control_plane: "platform/control-plane" }
+}`
+	file := Parse("chik/project.chik", source)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	data, err := ToYAML(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "ai:\n  \"primary\":\n    provider: \"gateway\"\n    snapshot: \"chik/ai/model\\U000e0001.json\"\n"
+	if !strings.Contains(string(data), want) {
+		t.Fatalf("converted YAML lacks %q:\n%s", want, data)
+	}
+	converted, diagnostics := Convert("project", data)
+	if len(diagnostics) != 0 {
+		t.Fatalf("convert diagnostics: %+v", diagnostics)
+	}
+	again, err := ToYAML(Parse("chik/project.chik", converted))
+	if err != nil || string(again) != string(data) {
+		t.Fatalf("project round trip = %q, %v", again, err)
+	}
+}
+
+func TestProjectConvertPreservesMappingComments(t *testing.T) {
+	for _, declaration := range []string{
+		"capabilities: {control_plane: platform/control-plane} # Whole mapping.\n",
+		"capabilities: # Whole mapping.\n  control_plane: platform/control-plane\n",
+		"ai:\n  primary: {provider: gateway, snapshot: chik/ai/primary.json} # Whole mapping.\n",
+	} {
+		source, diagnostics := Convert("project", []byte("project: {name: demo}\n"+declaration))
+		if len(diagnostics) != 0 {
+			t.Fatalf("convert %q: %+v", declaration, diagnostics)
+		}
+		if strings.Count(source, "// Whole mapping.") != 1 {
+			t.Errorf("comment from %q was not preserved:\n%s", declaration, source)
+		}
+	}
+}
+
+func TestProjectRefusesInvalidAIConnection(t *testing.T) {
+	for _, source := range []string{
+		`project { ai: ["gateway"] }`,
+		`project { ai: { primary: "gateway" } }`,
+		`project { ai: { primary: { snapshot: "x", provider: ["gateway"] } } }`,
+		`project { ai: { primary: { snapshot: "x", provider: "gateway", credential: "example" } } }`,
+		`project { ai: { primary: { snapshot: "x", snapshot: "y", provider: "gateway" } } }`,
+		`project { ai: { primary: { provider: "gateway" } } }`,
+	} {
+		file := Parse("chik/project.chik", source)
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("diagnostics for %q: %+v", source, file.Diagnostics)
+		}
+		if data, err := ToYAML(file); len(data) != 0 || err == nil {
+			t.Fatalf("ToYAML(%q) = %q, %v", source, data, err)
+		}
+	}
+}
+
 // TestOperationParametersShareOneInputMapping pins the YAML input shape: one
 // input mapping per operation no matter how many parameters it takes. Opening
 // the mapping per parameter repeats the key, which YAML rejects.

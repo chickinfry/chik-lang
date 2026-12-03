@@ -90,12 +90,12 @@ func scalarOf(node *Node) (string, bool) {
 }
 
 // renderProject writes the project file's YAML form. The YAML places name
-// under project, storage, KV, vault, and capabilities at the top level, and the
+// under project, storage, KV, AI, vault, and capabilities at the top level, and the
 // server and clients under generation, so each part is collected on its own and
 // joined in that order. Writing keys as they appear would nest a key under
 // whichever section the previous key opened.
 func renderProject(file *File, out *strings.Builder, block *Node) error {
-	var project, storage, kv, server, clients, vault, realtime, capabilities strings.Builder
+	var project, storage, kv, ai, server, clients, vault, realtime, capabilities strings.Builder
 	for _, entry := range block.Children {
 		switch entry.Name {
 		case "name":
@@ -142,6 +142,13 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				}
 				fmt.Fprintf(&kv, "  %q: %q\n", pair.Name, token.Text)
 			}
+		case "ai":
+			if ai.Len() != 0 {
+				return entryError(file, entry, "ai is declared twice")
+			}
+			if err := renderAIConnections(file, &ai, entry); err != nil {
+				return err
+			}
 		case "vault":
 			if value, ok := scalarOf(child(entry, 0)); ok {
 				fmt.Fprintf(&vault, "vault: %s\n", value)
@@ -169,6 +176,10 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 					}},
 					Sources: map[string]string{file.Path: file.Source},
 				}
+			}
+			if len(value.Children) == 0 {
+				capabilities.WriteString("capabilities: {}\n")
+				continue
 			}
 			capabilities.WriteString("capabilities:\n")
 			seen := map[string]bool{}
@@ -214,6 +225,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 	out.WriteString(project.String())
 	out.WriteString(storage.String())
 	out.WriteString(kv.String())
+	out.WriteString(ai.String())
 	if server.Len() != 0 || clients.Len() != 0 {
 		out.WriteString("generation:\n")
 		if server.Len() != 0 {
@@ -225,6 +237,41 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 	out.WriteString(vault.String())
 	out.WriteString(realtime.String())
 	out.WriteString(capabilities.String())
+	return nil
+}
+
+func renderAIConnections(file *File, out *strings.Builder, entry *Node) error {
+	connections := child(entry, 0)
+	if connections == nil || connections.Kind != NodeTypeRecord || connections.Name != "" || len(connections.Children) == 0 {
+		return entryError(file, entry, "ai must contain a named connection")
+	}
+	out.WriteString("ai:\n")
+	names := map[string]bool{}
+	for _, connection := range connections.Children {
+		if !lowerSnake.MatchString(connection.Name) || names[connection.Name] {
+			return entryError(file, connection, "AI connection names must be unique and use lower_snake_case")
+		}
+		names[connection.Name] = true
+		record := child(connection, 0)
+		if record == nil || record.Kind != NodeTypeRecord || record.Name != "" {
+			return entryError(file, connection, "AI connections must declare provider and snapshot")
+		}
+		values := map[string]string{}
+		for _, field := range record.Children {
+			if field.Name != "provider" && field.Name != "snapshot" {
+				return unknownEntry(file, field)
+			}
+			value := child(field, 0)
+			if values[field.Name] != "" || value == nil || len(value.Tokens) != 1 || value.Tokens[0].Kind != String || value.Tokens[0].Text == "" {
+				return entryError(file, field, "AI connection fields must be nonempty strings declared once")
+			}
+			values[field.Name] = value.Tokens[0].Text
+		}
+		if len(values) != 2 {
+			return entryError(file, connection, "AI connections must declare provider and snapshot")
+		}
+		fmt.Fprintf(out, "  %q:\n    provider: %q\n    snapshot: %q\n", connection.Name, values["provider"], values["snapshot"])
+	}
 	return nil
 }
 

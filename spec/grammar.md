@@ -13,7 +13,7 @@ A project declares up to five role files under `chik/`:
 | `api.chik` | Types, services, and routes. |
 | `schema.chik` | The database profile and tables. |
 | `auth.chik` | Authentication policy. |
-| `project.chik` | Project name, generation targets, storage, named KV stores, vault, realtime, and the control-plane key. |
+| `project.chik` | Project name, generation targets, storage, named KV stores, named AI connections, vault, realtime, and the control-plane key. |
 | `clients.chik` | Named client applications. |
 
 Every file is UTF-8. A file may use either line ending, and a formatter

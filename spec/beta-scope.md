@@ -1,9 +1,8 @@
 # Beta scope
 
-The beta ships `.chik` for exactly what YAML expresses today. No new
-declaration feature arrives with the language. Routes, custom operation
-addresses, and `Page<T>` stay in the later release that adds those features to
-YAML as well.
+The beta ships `.chik` for the declarations listed here. Project AI connections
+use `.chik` as their source. Routes, custom operation addresses, and `Page<T>`
+stay outside the beta scope.
 
 This page lists what the beta grammar must cover, derived from the current YAML
 schema. Anything not listed here is out of scope, even though the grammar draft
@@ -43,6 +42,21 @@ refuses it at compile time.
 `realtime` takes a string now. When a provider needs per-provider settings the
 value widens to "string or object", and a file written with a string stays
 valid.
+
+An AI connection names a provider and its public model snapshot.
+
+```text
+project {
+  name: "demo"
+  ai: { primary: { provider: "gateway", snapshot: "chik/ai/primary.json" } }
+}
+```
+
+Connection names use lower snake case. Each connection declares one
+`provider` and one `snapshot`, both strings. Snapshot paths are relative to
+the project root. Provider keys belong in the platform's private credential
+store. The compiler elaborates this record internally. The transition reader
+for `chik/project.yml` does not accept AI connections.
 
 ## schema.chik
 

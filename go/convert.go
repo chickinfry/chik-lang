@@ -135,18 +135,21 @@ func literal(node *yaml.Node) (string, bool) {
 
 func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 	var out strings.Builder
-	top := fields(mapping)
+	top := make(map[string]pair)
+	for _, entry := range pairs(mapping) {
+		top[entry.name] = entry
+	}
 	out.WriteString(commentFor(mapping, "project", ""))
 	out.WriteString("project {\n")
-	if project := fields(top["project"]); project != nil {
-		out.WriteString(commentFor(top["project"], "name", "  "))
+	if project := fields(top["project"].node); project != nil {
+		out.WriteString(commentFor(top["project"].node, "name", "  "))
 		if name, ok := scalar(project["name"]); ok {
 			fmt.Fprintf(&out, "  name: %q\n", name)
 		}
 	}
 	out.WriteString(commentFor(mapping, "generation", "  "))
-	if generation := fields(top["generation"]); generation != nil {
-		out.WriteString(commentFor(top["generation"], "server", "  "))
+	if generation := fields(top["generation"].node); generation != nil {
+		out.WriteString(commentFor(top["generation"].node, "server", "  "))
 		if server := fields(generation["server"]); server != nil {
 			out.WriteString(commentFor(generation["server"], "language", "    "))
 			if language, ok := scalar(server["language"]); ok {
@@ -157,13 +160,13 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 				fmt.Fprintf(&out, "  secrets: %s\n", quoteList(secrets))
 			}
 		}
-		out.WriteString(commentFor(top["generation"], "clients", "  "))
+		out.WriteString(commentFor(top["generation"].node, "clients", "  "))
 		if clients := generation["clients"]; clients != nil && clients.Kind == yaml.SequenceNode {
 			fmt.Fprintf(&out, "  clients: %s\n", quoteList(clients))
 		}
 	}
 	out.WriteString(commentFor(mapping, "storage", "  "))
-	if storage := top["storage"]; storage != nil && storage.Kind == yaml.MappingNode {
+	if storage := top["storage"].node; storage != nil && storage.Kind == yaml.MappingNode {
 		var names []string
 		for _, entry := range pairs(storage) {
 			names = append(names, fmt.Sprintf("%s: %q", entry.name, entry.node.Value))
@@ -172,46 +175,69 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 			fmt.Fprintf(&out, "  storage: { %s }\n", strings.Join(names, ", "))
 		}
 	}
-	for _, entry := range pairs(mapping) {
-		if entry.name != "kv" {
-			continue
+	for _, name := range []string{"kv", "ai"} {
+		if diagnostic := writeProjectEntry(&out, top[name], "", "  "); diagnostic != nil {
+			return "", []Diagnostic{*diagnostic}
 		}
-		out.WriteString(commentLines(entry.key, "  "))
-		fmt.Fprintf(&out, "  kv: {%s\n", trailingComment(entry.key))
-		out.WriteString(commentLines(entry.node, "    "))
-		for _, store := range pairs(entry.node) {
-			out.WriteString(commentLines(store.key, "    "))
-			if comment := trailingComment(store.key); comment != "" {
-				out.WriteString("    " + strings.TrimPrefix(comment, " ") + "\n")
-			}
-			out.WriteString(commentLines(store.node, "    "))
-			kind, err := json.Marshal(store.node.Value)
-			if err != nil {
-				return "", []Diagnostic{{
-					Code: CodeConvertUnsupported, Severity: "error", Path: "kv." + store.name,
-					Message: "cannot quote the KV store kind: " + err.Error(),
-				}}
-			}
-			fmt.Fprintf(&out, "    %s: %s,%s\n", store.name, kind, trailingComment(store.node))
-			out.WriteString(footComments(store.key, "    "))
-			out.WriteString(footComments(store.node, "    "))
-		}
-		out.WriteString(footComments(entry.node, "    "))
-		fmt.Fprintf(&out, "  }%s\n", trailingComment(entry.node))
-		out.WriteString(footComments(entry.key, "  "))
 	}
 	out.WriteString(commentFor(mapping, "vault", "  "))
-	if vault, ok := scalar(top["vault"]); ok && vault != "" {
+	if vault, ok := scalar(top["vault"].node); ok && vault != "" {
 		fmt.Fprintf(&out, "  vault: %q\n", vault)
 	}
 	// realtime is a project key in .chik. In YAML it sits beside project, so a
 	// reader comparing the two files sees the same setting under the same name.
 	out.WriteString(commentFor(mapping, "realtime", "  "))
-	if realtime, ok := scalar(top["realtime"]); ok && realtime != "" {
+	if realtime, ok := scalar(top["realtime"].node); ok && realtime != "" {
 		fmt.Fprintf(&out, "  realtime: %q\n", realtime)
+	}
+	if diagnostic := writeProjectEntry(&out, top["capabilities"], "", "  "); diagnostic != nil {
+		return "", []Diagnostic{*diagnostic}
 	}
 	out.WriteString("}\n")
 	return out.String(), nil
+}
+
+// writeProjectEntry writes a validated project mapping or string field. YAML
+// attaches a comment after a block key to the key, and one after a flow value
+// to the value. A .chik mapping has a place for each on its opening and closing lines.
+func writeProjectEntry(out *strings.Builder, entry pair, parent, indent string) *Diagnostic {
+	if entry.node == nil {
+		return nil
+	}
+	path, comma := entry.name, ""
+	if parent != "" {
+		path, comma = parent+"."+entry.name, ","
+	}
+	out.WriteString(commentLines(entry.key, indent))
+	if entry.node.Kind == yaml.MappingNode {
+		inner := indent + "  "
+		fmt.Fprintf(out, "%s%s: {%s\n", indent, entry.name, trailingComment(entry.key))
+		out.WriteString(commentLines(entry.node, inner))
+		for _, child := range pairs(entry.node) {
+			if diagnostic := writeProjectEntry(out, child, path, inner); diagnostic != nil {
+				return diagnostic
+			}
+		}
+		out.WriteString(footComments(entry.node, inner))
+		fmt.Fprintf(out, "%s}%s%s\n", indent, comma, trailingComment(entry.node))
+		out.WriteString(footComments(entry.key, indent))
+		return nil
+	}
+	if comment := trailingComment(entry.key); comment != "" {
+		out.WriteString(indent + strings.TrimPrefix(comment, " ") + "\n")
+	}
+	out.WriteString(commentLines(entry.node, indent))
+	value, err := json.Marshal(entry.node.Value)
+	if err != nil {
+		return &Diagnostic{
+			Code: CodeConvertUnsupported, Severity: "error", Path: path,
+			Message: "cannot quote the project field: " + err.Error(),
+		}
+	}
+	fmt.Fprintf(out, "%s%s: %s%s%s\n", indent, entry.name, value, comma, trailingComment(entry.node))
+	out.WriteString(footComments(entry.key, indent))
+	out.WriteString(footComments(entry.node, indent))
+	return nil
 }
 
 func quoteList(node *yaml.Node) string {
