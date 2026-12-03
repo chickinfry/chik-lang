@@ -128,7 +128,7 @@ func TestProjectRendersKVKindsAsStrings(t *testing.T) {
 func TestProjectRendersNamedAIConnection(t *testing.T) {
 	source := `project {
   name: "demo"
-  ai: { primary: { provider: "gateway", snapshot: "chik/ai/primary.json" } }
+  ai: { primary: { provider: "gateway", snapshot: "chik/ai/model\udb40\udc01.json" } }
   capabilities: { control_plane: "platform/control-plane" }
 }`
 	file := Parse("chik/project.chik", source)
@@ -139,7 +139,7 @@ func TestProjectRendersNamedAIConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "ai:\n  \"primary\":\n    provider: \"gateway\"\n    snapshot: \"chik/ai/primary.json\"\n"
+	want := "ai:\n  \"primary\":\n    provider: \"gateway\"\n    snapshot: \"chik/ai/model\\U000e0001.json\"\n"
 	if !strings.Contains(string(data), want) {
 		t.Fatalf("converted YAML lacks %q:\n%s", want, data)
 	}
@@ -150,6 +150,22 @@ func TestProjectRendersNamedAIConnection(t *testing.T) {
 	again, err := ToYAML(Parse("chik/project.chik", converted))
 	if err != nil || string(again) != string(data) {
 		t.Fatalf("project round trip = %q, %v", again, err)
+	}
+}
+
+func TestProjectConvertPreservesMappingComments(t *testing.T) {
+	for _, declaration := range []string{
+		"capabilities: {control_plane: platform/control-plane} # Whole mapping.\n",
+		"capabilities: # Whole mapping.\n  control_plane: platform/control-plane\n",
+		"ai:\n  primary: {provider: gateway, snapshot: chik/ai/primary.json} # Whole mapping.\n",
+	} {
+		source, diagnostics := Convert("project", []byte("project: {name: demo}\n"+declaration))
+		if len(diagnostics) != 0 {
+			t.Fatalf("convert %q: %+v", declaration, diagnostics)
+		}
+		if strings.Count(source, "// Whole mapping.") != 1 {
+			t.Errorf("comment from %q was not preserved:\n%s", declaration, source)
+		}
 	}
 }
 
