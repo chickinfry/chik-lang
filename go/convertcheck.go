@@ -82,6 +82,17 @@ func (c *convertCheck) refuse(path, message string) {
 	c.refusals = append(c.refusals, refusal{path: path, message: message})
 }
 
+func (c *convertCheck) refuseKey(path, message string, key *yaml.Node) {
+	c.refusals = append(c.refusals, refusal{
+		path:    path,
+		message: message,
+		span: Range{
+			Start: Pos{Line: key.Line, Column: key.Column},
+			End:   Pos{Line: key.Line, Column: key.Column + len(key.Value)},
+		},
+	})
+}
+
 // walk rejects aliases in any role and unsupported settings in API declarations.
 func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	if node == nil {
@@ -118,7 +129,7 @@ func (c *convertCheck) checkProjectKV(node *yaml.Node) {
 			continue
 		}
 		if seen {
-			c.refuse("kv", "kv is declared twice")
+			c.refuseKey("kv", "kv is declared twice", entry.key)
 			return
 		}
 		seen = true
@@ -134,14 +145,7 @@ func (c *convertCheck) checkProjectKV(node *yaml.Node) {
 			} else if !lowerSnake.MatchString(store.name) {
 				c.refuse(path, "kv store names must use lower_snake_case")
 			} else if seenStores[store.name] {
-				c.refusals = append(c.refusals, refusal{
-					path:    path,
-					message: fmt.Sprintf("kv store %q is declared twice", store.name),
-					span: Range{
-						Start: Pos{Line: store.key.Line, Column: store.key.Column},
-						End:   Pos{Line: store.key.Line, Column: store.key.Column + len(store.name)},
-					},
-				})
+				c.refuseKey(path, fmt.Sprintf("kv store %q is declared twice", store.name), store.key)
 			} else {
 				seenStores[store.name] = true
 			}

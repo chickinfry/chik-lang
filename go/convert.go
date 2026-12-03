@@ -1,6 +1,7 @@
 package chiklang
 
 import (
+	"encoding/json/v2"
 	"fmt"
 	"maps"
 	"slices"
@@ -52,7 +53,14 @@ func Convert(role string, data []byte) (string, []Diagnostic) {
 	if head := commentLines(&root, ""); head != "" {
 		text = head + text
 	}
-	return Format(Parse("chik/"+role+".chik", text)), nil
+	file := Parse("chik/"+role+".chik", text)
+	if len(file.Diagnostics) != 0 {
+		return "", []Diagnostic{{
+			Code: CodeConvertUnsupported, Severity: "error",
+			Message: "cannot express the declaration as .chik: " + file.Diagnostics[0].Message,
+		}}
+	}
+	return Format(file), nil
 }
 
 func convertRole(role string, mapping *yaml.Node) (string, []Diagnostic) {
@@ -170,12 +178,27 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 		}
 		out.WriteString(commentLines(entry.key, "  "))
 		fmt.Fprintf(&out, "  kv: {%s\n", trailingComment(entry.key))
+		out.WriteString(commentLines(entry.node, "    "))
 		for _, store := range pairs(entry.node) {
 			out.WriteString(commentLines(store.key, "    "))
-			fmt.Fprintf(&out, "    %s: %q,%s\n", store.name, store.node.Value, trailingComment(store.node))
+			if comment := trailingComment(store.key); comment != "" {
+				out.WriteString("    " + strings.TrimPrefix(comment, " ") + "\n")
+			}
+			out.WriteString(commentLines(store.node, "    "))
+			kind, err := json.Marshal(store.node.Value)
+			if err != nil {
+				return "", []Diagnostic{{
+					Code: CodeConvertUnsupported, Severity: "error", Path: "kv." + store.name,
+					Message: "cannot quote the KV store kind: " + err.Error(),
+				}}
+			}
+			fmt.Fprintf(&out, "    %s: %s,%s\n", store.name, kind, trailingComment(store.node))
 			out.WriteString(footComments(store.key, "    "))
+			out.WriteString(footComments(store.node, "    "))
 		}
+		out.WriteString(footComments(entry.node, "    "))
 		fmt.Fprintf(&out, "  }%s\n", trailingComment(entry.node))
+		out.WriteString(footComments(entry.key, "  "))
 	}
 	out.WriteString(commentFor(mapping, "vault", "  "))
 	if vault, ok := scalar(top["vault"]); ok && vault != "" {
