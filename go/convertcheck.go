@@ -114,12 +114,12 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 		c.lines = strings.Split(yamlLineBreaks.Replace(string(source)), "\n")
 	}
 
-	line := start.Line
-	if line < 1 || line > len(c.lines) {
+	lineNumber := start.Line
+	if lineNumber < 1 || lineNumber > len(c.lines) {
 		return start
 	}
-	offset, _ := offsetOf(c.lines[line-1], Pos{Line: 1, Column: key.Column})
-	rest := c.lines[line-1][offset:]
+	offset, _ := offsetOf(c.lines[lineNumber-1], Pos{Line: 1, Column: key.Column})
+	rest := c.lines[lineNumber-1][offset:]
 	for strings.HasPrefix(rest, "&") || strings.HasPrefix(rest, "!") {
 		if i := strings.IndexAny(rest, " \t"); i >= 0 {
 			rest = strings.TrimLeft(rest[i:], " \t")
@@ -127,11 +127,11 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 			rest = ""
 		}
 		for rest == "" || strings.HasPrefix(rest, "#") {
-			line++
-			if line > len(c.lines) {
+			lineNumber++
+			if lineNumber > len(c.lines) {
 				return start
 			}
-			rest = strings.TrimLeft(c.lines[line-1], " \t")
+			rest = strings.TrimLeft(c.lines[lineNumber-1], " \t")
 		}
 	}
 
@@ -149,31 +149,31 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 				width += end + 1
 				break
 			}
-			line++
-			if line > len(c.lines) {
+			lineNumber++
+			if lineNumber > len(c.lines) {
 				return start
 			}
-			rest = c.lines[line-1]
+			rest = c.lines[lineNumber-1]
 			width = 0
 		}
 	case key.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0:
 		// A block spelling of a KV name has one content line, followed by any chomped breaks.
-		line++
-		if line == len(c.lines) {
-			return Pos{Line: line, Column: 1 + utf8.RuneCountInString(c.lines[line-1])}
+		lineNumber++
+		if lineNumber == len(c.lines) {
+			return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1])}
 		}
-		for line < len(c.lines) && strings.Trim(c.lines[line], " ") == "" {
-			line++
+		for lineNumber < len(c.lines) && strings.Trim(c.lines[lineNumber], " ") == "" {
+			lineNumber++
 		}
-		return Pos{Line: min(line+1, len(c.lines)), Column: 1}
+		return Pos{Line: min(lineNumber+1, len(c.lines)), Column: 1}
 	case key.Kind == yaml.AliasNode:
 		width++
 	}
 	if width > len(rest) {
 		return start
 	}
-	end := len(c.lines[line-1]) - len(rest) + width
-	return Pos{Line: line, Column: 1 + utf8.RuneCountInString(c.lines[line-1][:end])}
+	end := len(c.lines[lineNumber-1]) - len(rest) + width
+	return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1][:end])}
 }
 
 // walk rejects aliases in any role and unsupported settings in API declarations.
