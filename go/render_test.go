@@ -80,6 +80,51 @@ func TestProjectStorageAndVaultRenderAtTheTopLevel(t *testing.T) {
 	}
 }
 
+func TestProjectWebPushRoundTrips(t *testing.T) {
+	for _, value := range []string{"true", "false"} {
+		yaml := "project: {}\n# Browser notifications\nweb_push: " + value + "\n"
+		text, diagnostics := Convert("project", []byte(yaml))
+		if len(diagnostics) != 0 || !strings.Contains(text, "// Browser notifications\n  web_push: "+value) {
+			t.Fatalf("converted = %q, %+v", text, diagnostics)
+		}
+		data, err := ToYAML(Parse("chik/project.chik", text))
+		if err != nil || !strings.Contains(string(data), "\nweb_push: "+value+"\n") {
+			t.Fatalf("rendered = %q, %v", data, err)
+		}
+	}
+	for _, value := range []string{`"true"`, "null", "[]"} {
+		if _, diagnostics := Convert("project", []byte("web_push: "+value)); len(diagnostics) == 0 {
+			t.Fatalf("converted invalid value %q", value)
+		}
+		if _, err := ToYAML(Parse("chik/project.chik", "project { web_push: "+value+" }")); err == nil {
+			t.Fatalf("rendered invalid value %q", value)
+		}
+	}
+	for _, value := range []string{`true { extra: "ignored" }`, "false {}"} {
+		if _, err := ToYAML(Parse("chik/project.chik", "project { web_push: "+value+" }")); err == nil {
+			t.Errorf("rendered invalid value %q", value)
+		}
+	}
+}
+
+func TestInternalOperationRoundTrips(t *testing.T) {
+	const prefix = "services:\n  jobs:\n    operations:\n      digest:\n"
+	source := prefix + "        internal: true\n        input:\n          topic_name: string\n      internal:\n        input:\n          topic_name: string\n"
+	chik, diagnostics := Convert("api", []byte(source))
+	if len(diagnostics) != 0 || !strings.Contains(chik, "internal digest(") || !strings.Contains(chik, "      internal(") {
+		t.Fatalf("converted = %q, %+v", chik, diagnostics)
+	}
+	data, err := ToYAML(Parse("chik/api.chik", chik))
+	if err != nil || !strings.Contains(string(data), "      digest:\n        internal: true\n") || strings.Count(string(data), "internal: true") != 1 {
+		t.Fatalf("rendered = %q, %v", data, err)
+	}
+	for _, content := range []string{`internal: "true"`, "internal: true\n        path: /digest", "internal: true\n        internal: false"} {
+		if _, diagnostics := Convert("api", []byte(prefix+"        "+content+"\n")); len(diagnostics) == 0 {
+			t.Fatalf("converted invalid operation %q", content)
+		}
+	}
+}
+
 func TestProjectRefusesNonMapKV(t *testing.T) {
 	file := Parse("chik/project.chik", "project { kv: [\"results\"] }")
 	if len(file.Diagnostics) != 0 {

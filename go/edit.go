@@ -351,7 +351,7 @@ func projectPaths(file *File, add func(string, *Node), block *Node) {
 			add("generation.clients", entry)
 		case "secrets":
 			add("generation.server.secrets", entry)
-		case "vault", "realtime":
+		case "vault", "realtime", "web_push":
 			add(entry.Name, entry)
 		case "storage":
 			add("storage", entry)

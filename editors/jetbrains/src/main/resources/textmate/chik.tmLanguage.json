@@ -46,7 +46,7 @@
       "patterns": [
         {
           "name": "keyword.control.chik",
-          "match": "\\b(types|services|routes|operations|union|public|at)\\b"
+          "match": "\\b(types|services|routes|operations|union|public|internal|at)\\b"
         },
         {
           "name": "keyword.other.role.chik",

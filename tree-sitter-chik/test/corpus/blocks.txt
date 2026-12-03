@@ -45,6 +45,34 @@ services {
         (address method: (method) path: (string))))))
 
 ==================
+server-only operations
+==================
+
+services {
+  posts {
+    operations {
+      internal digest(topic_name: string) -> {};
+      internal() -> {};
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter name: (identifier) type: (primitive_type)))
+        (record))
+      (operation
+        name: (identifier)
+        (record)))))
+
+==================
 union and modifiers
 ==================
 

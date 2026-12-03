@@ -18,6 +18,7 @@
   "operations"
   "union"
   "public"
+  "internal"
   "at"
   "project"
   "database"

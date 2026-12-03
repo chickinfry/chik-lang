@@ -110,8 +110,8 @@ module.exports = grammar({
     ),
 
     operation: $ => seq(
-      optional("public"),
-      field("name", $.identifier),
+      optional(choice("public", "internal")),
+      field("name", choice($.identifier, alias("internal", $.identifier))),
       "(",
       optional($.parameter_list),
       ")",
