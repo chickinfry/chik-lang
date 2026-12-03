@@ -190,6 +190,14 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 	if realtime, ok := scalar(top["realtime"].node); ok && realtime != "" {
 		fmt.Fprintf(&out, "  realtime: %q\n", realtime)
 	}
+	out.WriteString(commentFor(mapping, "web_push", "  "))
+	if node := top["web_push"].node; node != nil {
+		var value bool
+		if err := node.Decode(&value); err != nil {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "web_push", Message: "web_push must be true or false"}}
+		}
+		fmt.Fprintf(&out, "  web_push: %t\n", value)
+	}
 	if diagnostic := writeProjectEntry(&out, top["capabilities"], "", "  "); diagnostic != nil {
 		return "", []Diagnostic{*diagnostic}
 	}
@@ -474,7 +482,14 @@ func convertAPI(mapping *yaml.Node) (string, []Diagnostic) {
 			operation := operations[operationName]
 			opFields := fields(operation)
 			out.WriteString(commentFor(fields(service)["operations"], operationName, "      "))
-			fmt.Fprintf(&out, "      %s%s -> %s%s\n", operationName,
+			prefix := ""
+			if flag := opFields["internal"]; flag != nil {
+				if strings.EqualFold(flag.Value, "true") {
+					prefix = "internal "
+				}
+				out.WriteString(commentFor(operation, "internal", "      "))
+			}
+			fmt.Fprintf(&out, "      %s%s%s -> %s%s\n", prefix, operationName,
 				convertParams(opFields["input"]), convertResult(opFields["output"]), trailingComment(operation))
 		}
 		out.WriteString("    }\n  }\n")

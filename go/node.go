@@ -44,6 +44,8 @@ type Node struct {
 	Path string
 	// Optional marks an input field the declaration lets a caller omit.
 	Optional bool
+	// Internal marks a server-only operation.
+	Internal bool
 	// NameRange covers the block keyword, which is the range a duplicate-block
 	// diagnostic points at.
 	NameRange Range

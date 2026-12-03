@@ -366,9 +366,14 @@ func (p *parser) service() *Node {
 // operation parses `name(params) -> { fields };`.
 func (p *parser) operation(path string) *Node {
 	start := p.next()
-	operation := &Node{Kind: NodeOperation, Name: start.Text}
-	pricePath := path + ".operations." + start.Text + ".price"
-	path = path + "." + start.Text
+	name := start
+	internal := start.Text == "internal" && p.at().Kind == Ident
+	if internal {
+		name = p.next()
+	}
+	operation := &Node{Kind: NodeOperation, Name: name.Text, Internal: internal}
+	pricePath := path + ".operations." + name.Text + ".price"
+	path = path + "." + name.Text
 	p.expect("(", path)
 	for p.at().Kind == Ident {
 		paramStart := p.next()

@@ -95,7 +95,7 @@ func scalarOf(node *Node) (string, bool) {
 // joined in that order. Writing keys as they appear would nest a key under
 // whichever section the previous key opened.
 func renderProject(file *File, out *strings.Builder, block *Node) error {
-	var project, storage, kv, ai, server, clients, vault, realtime, capabilities strings.Builder
+	var project, storage, kv, ai, server, clients, vault, realtime, webPush, capabilities strings.Builder
 	for _, entry := range block.Children {
 		switch entry.Name {
 		case "name":
@@ -157,6 +157,15 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 			if value, ok := scalarOf(child(entry, 0)); ok {
 				fmt.Fprintf(&realtime, "realtime: %s\n", value)
 			}
+		case "web_push":
+			value, _ := scalarOf(child(entry, 0))
+			if value != "true" && value != "false" {
+				return entryError(file, entry, "web_push must be true or false")
+			}
+			if webPush.Len() != 0 {
+				return entryError(file, entry, "web_push is declared twice")
+			}
+			fmt.Fprintf(&webPush, "web_push: %s\n", value)
 		case "capabilities":
 			// The capability map is name to reviewed identifier. The retired
 			// extensions list had no author handle, so it cannot express this.
@@ -236,6 +245,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 	}
 	out.WriteString(vault.String())
 	out.WriteString(realtime.String())
+	out.WriteString(webPush.String())
 	out.WriteString(capabilities.String())
 	return nil
 }
@@ -406,6 +416,9 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 		fmt.Fprintf(out, "  %s:\n    operations:\n", service.Name)
 		for _, operation := range service.Children {
 			fmt.Fprintf(out, "      %s:\n", operation.Name)
+			if operation.Internal {
+				out.WriteString("        internal: true\n")
+			}
 			// Every parameter belongs to one input mapping. Opening it per
 			// parameter would repeat the key, which YAML rejects.
 			inputOpen := false

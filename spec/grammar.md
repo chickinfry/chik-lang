@@ -41,7 +41,7 @@ routes     = "routes", "{", {route, [semi]}, "}" ;
 
 type_decl  = TypeName, "=", (record | union) ;
 service    = name, "{", "operations", "{", {operation, [semi]}, "}", "}" ;
-operation  = ["public"], name, "(", [fields], ")", "->", record, ["at", method, path] ;
+operation  = ["public" | "internal"], name, "(", [fields], ")", "->", record, ["at", method, path] ;
 route      = name, method, path ;
 
 fields     = field, {",", field}, [","] ;

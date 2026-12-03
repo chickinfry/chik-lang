@@ -34,6 +34,15 @@ func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 		c.checkProjectAI(node)
 		seen := map[string]bool{}
 		for _, entry := range pairs(node) {
+			if entry.name == "web_push" {
+				if seen[entry.name] {
+					c.refuseKey(entry.name, "web_push is declared twice", entry.key)
+				}
+				seen[entry.name] = true
+				if entry.node.Tag != "!!bool" {
+					c.refuseKey(entry.name, "web_push must be true or false", entry.key)
+				}
+			}
 			if entry.name == "capabilities" {
 				if seen[entry.name] {
 					c.refuse(entry.name, "capabilities is declared twice")
@@ -203,6 +212,9 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	}
 	switch node.Kind {
 	case yaml.MappingNode:
+		if context == apiOperation {
+			c.checkInternalOperation(node, path)
+		}
 		for _, entry := range pairs(node) {
 			child := path + "." + entry.name
 			if path == "" {
@@ -222,6 +234,35 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 	case yaml.AliasNode:
 		c.refuse(path, "an alias has no .chik form")
+	}
+}
+
+func (c *convertCheck) checkInternalOperation(node *yaml.Node, path string) {
+	seen := false
+	for _, entry := range pairs(node) {
+		if entry.name != "internal" {
+			continue
+		}
+		if seen {
+			c.refuseKey(path+".internal", "internal is declared twice", entry.key)
+			return
+		}
+		seen = true
+		if entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!bool" {
+			c.refuse(path+".internal", "internal must be a boolean")
+			continue
+		}
+		var internal bool
+		if err := entry.node.Decode(&internal); err != nil {
+			c.refuse(path+".internal", "internal must be a boolean")
+		} else if internal {
+			operation := fields(node)
+			for _, name := range []string{"public", "method", "path", "offline"} {
+				if operation[name] != nil {
+					c.refuse(path+"."+name, name+" cannot be used on a server-only operation")
+				}
+			}
+		}
 	}
 }
 

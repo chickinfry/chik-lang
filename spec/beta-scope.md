@@ -20,6 +20,7 @@ project {
   kv: { menu: "results", rate: "counters" }
   vault: "chickinfry"
   realtime: "chickinfry"
+  web_push: true
 }
 ```
 
@@ -33,6 +34,9 @@ project {
 | `kv.<name>` | `kv: { name: "results" }` |
 | `vault` | `vault: "chickinfry"` |
 | `realtime` | `realtime: "chickinfry"` |
+| `web_push` | `web_push: true` |
+
+Web Push is off when `web_push` is omitted or set to `false`.
 
 `realtime` is part of the beta grammar and sits inside the `project` block. Its
 value is the provider name. The feature itself keeps the release lock it has
@@ -142,6 +146,11 @@ field may be named `optional`.
 
 `optional` applies to input fields. An output field is always present, so
 `optional` there is `CHK0303`.
+
+Prefix an operation with `internal` to declare a server-only queue target.
+For example, `internal digest(topic_name: string) -> {}` maps to
+`services.<service>.operations.digest.internal: true` in YAML. The operation
+does not have an HTTP route.
 
 ## clients.chik
 
