@@ -72,7 +72,11 @@ func TestDefinitionCases(t *testing.T) {
 			if word == "" {
 				t.Fatalf("no word at line %d column %d", expected.Position.Line, expected.Position.Column)
 			}
-			locations := s.declarations(word, uri)
+			index, err := s.semanticIndex()
+			if err != nil {
+				t.Fatal(err)
+			}
+			locations := index.resolve(uri, position)
 
 			var got [][2]int
 			for _, location := range locations {

@@ -54,7 +54,7 @@ func TestInitializeAdvertisesTheFeaturesAnEditorNeeds(t *testing.T) {
 		t.Fatalf("got %d replies, want 1", len(replies))
 	}
 	result := string(replies[0].Result)
-	for _, want := range []string{"definitionProvider", "documentFormattingProvider", "completionProvider", "textDocumentSync"} {
+	for _, want := range []string{"definitionProvider", "referencesProvider", "documentFormattingProvider", "completionProvider", "textDocumentSync"} {
 		if !strings.Contains(result, want) {
 			t.Errorf("initialize result is missing %s: %s", want, result)
 		}

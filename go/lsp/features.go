@@ -15,53 +15,17 @@ type documentPosition struct {
 	Position Position `json:"position"`
 }
 
-// definition returns the declaration a name at the cursor points at. The CST
-// already carries every declaration name and its range, so this is a lookup,
-// not a second parse.
+// definition and references share the same occurrence resolver.
 func (s *server) definition(out io.Writer, message *Message) error {
 	var params documentPosition
 	if err := mustMessage(message, &params); err != nil {
-		return s.reply(out, message.ID, nil)
+		return s.badParams(out, message)
 	}
-	doc := s.documents[params.TextDocument.URI]
-	if doc == nil {
-		return s.reply(out, message.ID, nil)
+	index, err := s.semanticIndex()
+	if err != nil {
+		return s.replyError(out, message.ID, -32603, err.Error())
 	}
-	word := doc.wordAt(params.Position)
-	if word == "" {
-		return s.reply(out, message.ID, nil)
-	}
-	found := s.declarations(word, params.TextDocument.URI)
-	if len(found) == 0 {
-		return s.reply(out, message.ID, nil)
-	}
-	// Every target is returned, with the current document first: a name can be
-	// declared in more than one open file, and the local one is what the user
-	// meant. LSP accepts a Location or an array; an array keeps all of them.
-	return s.reply(out, message.ID, found)
-}
-
-// declarations finds the files that declare name. The current document comes
-// first so a local declaration wins over one in another file.
-func (s *server) declarations(name, current string) []Location {
-	var found []Location
-	for _, uri := range s.documentURIs(current) {
-		doc := s.documents[uri]
-		file := chiklang.Parse(pathOf(uri), doc.text)
-		for _, declaration := range declaredNames(file.Root) {
-			if declaration.name != name {
-				continue
-			}
-			found = append(found, Location{
-				URI: uri,
-				Range: Range{
-					Start: doc.position(declaration.at.Start.Line, declaration.at.Start.Column),
-					End:   doc.position(declaration.at.End.Line, declaration.at.End.Column),
-				},
-			})
-		}
-	}
-	return found
+	return s.reply(out, message.ID, index.resolve(params.TextDocument.URI, params.Position))
 }
 
 // documentURIs lists the open documents with current first, then the rest in a

@@ -4,10 +4,8 @@ import (
 	"testing"
 )
 
-// A name declared in two open files returns both targets, with the document
-// the request came from first. The corpus gate only sees one target, so this
-// is the case it cannot catch.
-func TestDefinitionReturnsEveryTargetCurrentFirst(t *testing.T) {
+// Local declarations disambiguate identical type names in different files.
+func TestDefinitionPrefersLocalDeclaration(t *testing.T) {
 	declaration := "types {\n  Post = { id: id }\n}\n"
 	use := "services {\n  posts {\n    operations {\n      get() -> { post: Post }\n    }\n  }\n}\n"
 
@@ -24,9 +22,13 @@ func TestDefinitionReturnsEveryTargetCurrentFirst(t *testing.T) {
 		t.Fatalf("word at the cursor = %q, want Post", word)
 	}
 
-	found := s.declarations(word, "file:///p/z-main.chik")
-	if len(found) != 2 {
-		t.Fatalf("found %d targets, want 2: %+v", len(found), found)
+	index, err := s.semanticIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := index.resolve("file:///p/z-main.chik", position)
+	if len(found) != 1 {
+		t.Fatalf("found %d targets, want 1: %+v", len(found), found)
 	}
 	if found[0].URI != "file:///p/z-main.chik" {
 		t.Errorf("first target is %s, want the current document", found[0].URI)
@@ -41,7 +43,11 @@ func TestDefinitionWithOneTarget(t *testing.T) {
 	s := &server{documents: map[string]*document{}}
 	s.documents[uri] = newDocument(uri, 1, source)
 	doc := s.documents[uri]
-	found := s.declarations(doc.wordAt(doc.position(7, 24)), uri)
+	index, err := s.semanticIndex()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := index.resolve(uri, doc.position(7, 24))
 	if len(found) != 1 {
 		t.Fatalf("found %d targets, want 1: %+v", len(found), found)
 	}

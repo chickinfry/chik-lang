@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"path/filepath"
 
 	"github.com/chickinfry/chik-lang/go"
 )
@@ -20,6 +21,7 @@ var ExitError = errors.New("exit without shutdown")
 // message, so no lock is needed: the read loop handles one message at a time.
 type server struct {
 	documents map[string]*document
+	roots     []string
 	// shutdown records that the client asked the server to shut down. After
 	// that, a request is an error and only exit is expected.
 	shutdown bool
@@ -67,10 +69,40 @@ var errExit = errors.New("exit")
 func (s *server) handle(message *Message, out io.Writer) error {
 	switch message.Method {
 	case "initialize":
+		var params struct {
+			RootURI          string `json:"rootUri"`
+			WorkspaceFolders []struct {
+				URI string `json:"uri"`
+			} `json:"workspaceFolders"`
+		}
+		if len(message.Params) > 0 {
+			if err := mustMessage(message, &params); err != nil {
+				return s.badParams(out, message)
+			}
+		}
+		roots := []string{params.RootURI}
+		if len(params.WorkspaceFolders) > 0 {
+			roots = nil
+			for _, folder := range params.WorkspaceFolders {
+				roots = append(roots, folder.URI)
+			}
+		}
+		s.roots = nil
+		for _, root := range roots {
+			if root == "" {
+				continue
+			}
+			parsed, err := url.Parse(root)
+			if err != nil || parsed.Scheme != "file" || (parsed.Host != "" && parsed.Host != "localhost") || !filepath.IsAbs(parsed.Path) {
+				return s.badParams(out, message)
+			}
+			s.roots = append(s.roots, filepath.Clean(parsed.Path))
+		}
 		return s.reply(out, message.ID, map[string]any{
 			"capabilities": map[string]any{
 				"textDocumentSync":           1,
 				"definitionProvider":         true,
+				"referencesProvider":         true,
 				"documentFormattingProvider": true,
 				"completionProvider":         map[string]any{"triggerCharacters": []string{":", " ", "."}},
 			},
@@ -140,6 +172,8 @@ func (s *server) handle(message *Message, out io.Writer) error {
 			})
 		case "textDocument/definition":
 			return s.definition(out, message)
+		case "textDocument/references":
+			return s.references(out, message)
 		case "textDocument/completion":
 			return s.completion(out, message)
 		case "textDocument/formatting":
