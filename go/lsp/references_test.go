@@ -181,3 +181,54 @@ func TestReferencesResolveForeignKeyTable(t *testing.T) {
 		t.Fatalf("table references = %+v, want %+v", found, want)
 	}
 }
+
+func TestReferencesResolveForeignKeyColumns(t *testing.T) {
+	const uri = "file:///schema.chik"
+	const source = `database {
+  profile: "postgresql"
+  tables {
+    parents {
+      columns { id: { type: id }, region: { type: string } }
+      primary_key: ["id", "region"]
+    }
+    children {
+      columns { id: { type: id }, parent_region: { type: string } }
+      foreign_keys {
+        parent { columns: ["id", "parent_region"], references: { columns: ["id", "region"], table: "parents" } }
+      }
+    }
+  }
+}
+`
+	open := fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"version":1,"text":%q}}}`, uri, source)
+	lines := strings.Split(source, "\n")
+	fkLine := lines[10]
+	for _, tc := range []struct {
+		name       string
+		declLine   int
+		declColumn int
+		useColumn  int
+	}{
+		{"id", 4, strings.Index(lines[4], "id:"), strings.LastIndex(fkLine, `"id"`)},
+		{"region", 4, strings.Index(lines[4], "region:"), strings.Index(fkLine, `"region"`)},
+		{"id", 8, strings.Index(lines[8], "id:"), strings.Index(fkLine, `"id"`)},
+		{"parent_region", 8, strings.Index(lines[8], "parent_region:"), strings.Index(fkLine, `"parent_region"`)},
+	} {
+		declaration := Location{URI: uri, Range: Range{
+			Start: Position{Line: tc.declLine, Character: tc.declColumn},
+			End:   Position{Line: tc.declLine, Character: tc.declColumn + len(tc.name)},
+		}}
+		use := Location{URI: uri, Range: Range{
+			Start: Position{Line: 10, Character: tc.useColumn},
+			End:   Position{Line: 10, Character: tc.useColumn + len(tc.name) + 2},
+		}}
+		definition := locations(t, run(t, open, request("textDocument/definition", uri, 10, tc.useColumn+1, false)))
+		if !reflect.DeepEqual(definition, []Location{declaration}) {
+			t.Errorf("column definition at %+v = %+v, want %+v", use.Range.Start, definition, declaration)
+		}
+		found := locations(t, run(t, open, request("textDocument/references", uri, tc.declLine, tc.declColumn, false)))
+		if !reflect.DeepEqual(found, []Location{use}) {
+			t.Errorf("column references at %+v = %+v, want %+v", declaration.Range.Start, found, use)
+		}
+	}
+}
