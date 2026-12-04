@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/url"
 	"path/filepath"
+	"strings"
 
 	"github.com/chickinfry/chik-lang/go"
 )
@@ -92,11 +93,11 @@ func (s *server) handle(message *Message, out io.Writer) error {
 			if root == "" {
 				continue
 			}
-			parsed, err := url.Parse(root)
-			if err != nil || parsed.Scheme != "file" || (parsed.Host != "" && parsed.Host != "localhost") || !filepath.IsAbs(parsed.Path) {
+			path, ok := localFilePath(root)
+			if !ok {
 				return s.badParams(out, message)
 			}
-			s.roots = append(s.roots, filepath.Clean(parsed.Path))
+			s.roots = append(s.roots, path)
 		}
 		return s.reply(out, message.ID, map[string]any{
 			"capabilities": map[string]any{
@@ -132,7 +133,7 @@ func (s *server) handle(message *Message, out io.Writer) error {
 			if err := json.Unmarshal(message.Params, &params); err != nil {
 				return s.badParams(out, message)
 			}
-			s.documents[params.TextDocument.URI] = newDocument(params.TextDocument.URI, params.TextDocument.Version, params.TextDocument.Text)
+			s.documents[documentKey(params.TextDocument.URI)] = newDocument(params.TextDocument.URI, params.TextDocument.Version, params.TextDocument.Text)
 			return s.publish(out, params.TextDocument.URI)
 		case "textDocument/didChange":
 			var params struct {
@@ -147,7 +148,7 @@ func (s *server) handle(message *Message, out io.Writer) error {
 			if err := json.Unmarshal(message.Params, &params); err != nil {
 				return s.badParams(out, message)
 			}
-			doc := s.documents[params.TextDocument.URI]
+			doc := s.documents[documentKey(params.TextDocument.URI)]
 			if doc == nil {
 				return nil
 			}
@@ -156,7 +157,7 @@ func (s *server) handle(message *Message, out io.Writer) error {
 				// 1 (full), so the last change is the document.
 				doc.update(params.TextDocument.Version, params.ContentChanges[len(params.ContentChanges)-1].Text)
 			}
-			return s.publish(out, params.TextDocument.URI)
+			return s.publish(out, doc.uri)
 		case "textDocument/didClose":
 			var params struct {
 				TextDocument struct {
@@ -166,9 +167,14 @@ func (s *server) handle(message *Message, out io.Writer) error {
 			if err := json.Unmarshal(message.Params, &params); err != nil {
 				return s.badParams(out, message)
 			}
-			delete(s.documents, params.TextDocument.URI)
+			uri := params.TextDocument.URI
+			key := documentKey(uri)
+			if doc := s.documents[key]; doc != nil {
+				uri = doc.uri
+			}
+			delete(s.documents, key)
 			return s.notify(out, "textDocument/publishDiagnostics", map[string]any{
-				"uri": params.TextDocument.URI, "diagnostics": []Diagnostic{},
+				"uri": uri, "diagnostics": []Diagnostic{},
 			})
 		case "textDocument/definition":
 			return s.definition(out, message)
@@ -208,11 +214,11 @@ func (s *server) publish(out io.Writer, uri string) error {
 // The content is chiklang.Report, which is what chik check --format json
 // prints, so an editor and the command line cannot report different things.
 func (s *server) diagnosticsFor(uri string) []Diagnostic {
-	doc := s.documents[uri]
+	doc := s.documents[documentKey(uri)]
 	if doc == nil {
 		return []Diagnostic{}
 	}
-	file := chiklang.Parse(pathOf(uri), doc.text)
+	file := chiklang.Parse(pathOf(doc.uri), doc.text)
 	report := chiklang.Report(file)
 	diagnostics := make([]Diagnostic, 0, len(report.Diagnostics))
 	for _, entry := range report.Diagnostics {
@@ -264,11 +270,35 @@ func mustJSON(value any) json.RawMessage {
 // pathOf turns a file URI into the path a diagnostic names. A non-file URI is
 // returned unchanged so the message is still useful.
 func pathOf(uri string) string {
-	parsed, err := url.Parse(uri)
-	if err != nil || parsed.Scheme != "file" {
-		return uri
+	if path, ok := localFilePath(uri); ok {
+		return path
 	}
-	return parsed.Path
+	return uri
+}
+
+func localFilePath(uri string) (string, bool) {
+	parsed, err := url.Parse(uri)
+	if err != nil || parsed.Scheme != "file" || parsed.User != nil ||
+		(parsed.Host != "" && !strings.EqualFold(parsed.Host, "localhost")) ||
+		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
+		return "", false
+	}
+	path := filepath.FromSlash(parsed.Path)
+	if !filepath.IsAbs(path) {
+		return "", false
+	}
+	return filepath.Clean(path), true
+}
+
+func fileURI(path string) string {
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+}
+
+func documentKey(uri string) string {
+	if path, ok := localFilePath(uri); ok {
+		return fileURI(path)
+	}
+	return uri
 }
 
 // mustMessage decodes the params of a request, or returns an error reply.

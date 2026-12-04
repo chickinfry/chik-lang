@@ -2,6 +2,8 @@ package lsp
 
 import (
 	"io"
+	"maps"
+	"slices"
 	"sort"
 
 	"github.com/chickinfry/chik-lang/go"
@@ -21,28 +23,11 @@ func (s *server) definition(out io.Writer, message *Message) error {
 	if err := mustMessage(message, &params); err != nil {
 		return s.badParams(out, message)
 	}
-	index, err := s.semanticIndex()
+	doc, err := s.semanticDocument(params.TextDocument.URI)
 	if err != nil {
 		return s.replyError(out, message.ID, -32603, err.Error())
 	}
-	return s.reply(out, message.ID, index.resolve(params.TextDocument.URI, params.Position))
-}
-
-// documentURIs lists the open documents with current first, then the rest in a
-// stable order. A caller that passes an empty current gets the plain order.
-func (s *server) documentURIs(current string) []string {
-	uris := make([]string, 0, len(s.documents))
-	for uri := range s.documents {
-		if uri == current {
-			continue
-		}
-		uris = append(uris, uri)
-	}
-	sort.Strings(uris)
-	if _, ok := s.documents[current]; ok {
-		return append([]string{current}, uris...)
-	}
-	return uris
+	return s.reply(out, message.ID, doc.resolve(params.Position))
 }
 
 type declaration struct {
@@ -100,7 +85,7 @@ func (s *server) completion(out io.Writer, message *Message) error {
 	if err := mustMessage(message, &params); err != nil {
 		return s.reply(out, message.ID, CompletionList{Items: []CompletionItem{}})
 	}
-	doc := s.documents[params.TextDocument.URI]
+	doc := s.documents[documentKey(params.TextDocument.URI)]
 	if doc == nil {
 		return s.reply(out, message.ID, CompletionList{Items: []CompletionItem{}})
 	}
@@ -116,7 +101,7 @@ func (s *server) completionItems() []CompletionItem {
 	for _, item := range items {
 		seen[item.Label] = true
 	}
-	for _, uri := range s.documentURIs("") {
+	for _, uri := range slices.Sorted(maps.Keys(s.documents)) {
 		other := s.documents[uri]
 		file := chiklang.Parse(pathOf(uri), other.text)
 		for _, declaration := range declaredNames(file.Root) {
@@ -179,11 +164,11 @@ func (s *server) formatting(out io.Writer, message *Message) error {
 	if err := mustMessage(message, &params); err != nil {
 		return s.reply(out, message.ID, []TextEdit{})
 	}
-	doc := s.documents[params.TextDocument.URI]
+	doc := s.documents[documentKey(params.TextDocument.URI)]
 	if doc == nil {
 		return s.reply(out, message.ID, []TextEdit{})
 	}
-	file := chiklang.Parse(pathOf(params.TextDocument.URI), doc.text)
+	file := chiklang.Parse(pathOf(doc.uri), doc.text)
 	// A document with diagnostics may have lost bytes in the lexer, so its
 	// formatter output would delete what the user typed. Leave it alone.
 	formatted, ok := chiklang.FormatChecked(file)

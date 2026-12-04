@@ -15,18 +15,19 @@ func TestDefinitionPrefersLocalDeclaration(t *testing.T) {
 	s.documents["file:///p/a-extra.chik"] = newDocument("file:///p/a-extra.chik", 1, declaration)
 	s.documents["file:///p/z-main.chik"] = newDocument("file:///p/z-main.chik", 1, declaration+use)
 
-	current := s.documents["file:///p/z-main.chik"]
+	uri := "file:///p/z-main.chik"
+	current := s.documents[uri]
 	position := current.position(7, 24)
 	word := current.wordAt(position)
 	if word != "Post" {
 		t.Fatalf("word at the cursor = %q, want Post", word)
 	}
 
-	index, err := s.semanticIndex()
+	semantic, err := s.semanticDocument(uri)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := index.resolve("file:///p/z-main.chik", position)
+	found := semantic.resolve(position)
 	if len(found) != 1 {
 		t.Fatalf("found %d targets, want 1: %+v", len(found), found)
 	}
@@ -43,11 +44,11 @@ func TestDefinitionWithOneTarget(t *testing.T) {
 	s := &server{documents: map[string]*document{}}
 	s.documents[uri] = newDocument(uri, 1, source)
 	doc := s.documents[uri]
-	index, err := s.semanticIndex()
+	semantic, err := s.semanticDocument(uri)
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := index.resolve(uri, doc.position(7, 24))
+	found := semantic.resolve(doc.position(7, 24))
 	if len(found) != 1 {
 		t.Fatalf("found %d targets, want 1: %+v", len(found), found)
 	}
