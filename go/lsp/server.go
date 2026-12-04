@@ -283,7 +283,11 @@ func localFilePath(uri string) (string, bool) {
 		parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" {
 		return "", false
 	}
-	path := filepath.FromSlash(parsed.Path)
+	uriPath := parsed.Path
+	if len(uriPath) >= 4 && uriPath[0] == '/' && uriPath[2:4] == ":/" && len(filepath.VolumeName(uriPath[1:])) == 2 {
+		uriPath = uriPath[1:]
+	}
+	path := filepath.FromSlash(uriPath)
 	if !filepath.IsAbs(path) {
 		return "", false
 	}
@@ -291,7 +295,11 @@ func localFilePath(uri string) (string, bool) {
 }
 
 func fileURI(path string) string {
-	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(path)}).String()
+	uriPath := filepath.ToSlash(path)
+	if len(filepath.VolumeName(path)) == 2 {
+		uriPath = "/" + uriPath
+	}
+	return (&url.URL{Scheme: "file", Path: uriPath}).String()
 }
 
 func documentKey(uri string) string {

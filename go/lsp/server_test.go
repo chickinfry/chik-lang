@@ -5,6 +5,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -58,6 +61,39 @@ func TestInitializeAdvertisesTheFeaturesAnEditorNeeds(t *testing.T) {
 		if !strings.Contains(result, want) {
 			t.Errorf("initialize result is missing %s: %s", want, result)
 		}
+	}
+}
+
+func TestWorkspaceFileURIRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "types #1.chik")
+	if err := os.WriteFile(path, []byte("types { Post = { id: id } }\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	clientURI := func(path string) string {
+		slashPath := filepath.ToSlash(path)
+		if filepath.Separator == '\\' {
+			slashPath = "/" + slashPath
+		}
+		return (&url.URL{Scheme: "file", Path: slashPath}).String()
+	}
+	for _, tc := range []struct{ name, params string }{
+		{"rootUri", fmt.Sprintf(`{"rootUri":%q}`, clientURI(root))},
+		{"workspaceFolders", fmt.Sprintf(`{"workspaceFolders":[{"uri":%q,"name":"project"}]}`, clientURI(root))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uri := clientURI(path)
+			init := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":%s}`, tc.params)
+			replies := run(t, init, request("textDocument/definition", uri, 0, 8, false))
+			if len(replies) != 2 || replies[0].Error != nil {
+				t.Fatalf("initialize failed: %+v", replies)
+			}
+			found := locations(t, replies)
+			want := Location{URI: uri, Range: Range{Start: Position{Character: 8}, End: Position{Character: 12}}}
+			if !slices.Equal(found, []Location{want}) {
+				t.Errorf("definition = %+v, want %+v", found, want)
+			}
+		})
 	}
 }
 

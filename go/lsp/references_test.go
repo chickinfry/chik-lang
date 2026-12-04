@@ -227,8 +227,82 @@ func TestReferencesResolveForeignKeyColumns(t *testing.T) {
 			t.Errorf("column definition at %+v = %+v, want %+v", use.Range.Start, definition, declaration)
 		}
 		found := locations(t, run(t, open, request("textDocument/references", uri, tc.declLine, tc.declColumn, false)))
-		if !reflect.DeepEqual(found, []Location{use}) {
-			t.Errorf("column references at %+v = %+v, want %+v", declaration.Range.Start, found, use)
+		want := []Location{use}
+		if tc.declLine == 4 {
+			primaryKeyColumn := strings.Index(lines[5], `"`+tc.name+`"`)
+			want = append([]Location{{URI: uri, Range: Range{
+				Start: Position{Line: 5, Character: primaryKeyColumn},
+				End:   Position{Line: 5, Character: primaryKeyColumn + len(tc.name) + 2},
+			}}}, want...)
 		}
+		if !reflect.DeepEqual(found, want) {
+			t.Errorf("column references at %+v = %+v, want %+v", declaration.Range.Start, found, want)
+		}
+	}
+}
+
+func TestReferencesResolveSchemaConstraintColumns(t *testing.T) {
+	const uri = "file:///schema.chik"
+	const source = `database {
+  profile: "postgresql"
+  tables {
+    other { columns { title: { type: string } } }
+    posts {
+      columns {
+        id: { type: id }
+        slug: { type: string }
+        parent: { type: id }
+        title: { type: string, default: { kind: string, literal: "title" } }
+        note: { type: string }
+      }
+      primary_key: ["id"]
+      unique { by_slug { columns: ["slug"] } }
+      indexes { by_parent { columns: ["parent"], unique: false } }
+      checks {
+        title_present { column: title, non_blank: true }
+        note_present { all: [{ column: note, non_blank: true }] }
+      }
+    }
+  }
+}
+`
+	open := fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"version":1,"text":%q}}}`, uri, source)
+	lines := strings.Split(source, "\n")
+	for _, tc := range []struct {
+		name     string
+		declLine int
+		useLine  int
+		spelling string
+	}{
+		{"id", 6, 12, `"id"`},
+		{"slug", 7, 13, `"slug"`},
+		{"parent", 8, 14, `"parent"`},
+		{"title", 9, 16, "title,"},
+		{"note", 10, 17, "note,"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			declColumn := strings.Index(lines[tc.declLine], tc.name+":")
+			useColumn := strings.Index(lines[tc.useLine], tc.spelling)
+			declaration := Location{URI: uri, Range: Range{
+				Start: Position{Line: tc.declLine, Character: declColumn},
+				End:   Position{Line: tc.declLine, Character: declColumn + len(tc.name)},
+			}}
+			use := Location{URI: uri, Range: Range{
+				Start: Position{Line: tc.useLine, Character: useColumn},
+				End:   Position{Line: tc.useLine, Character: useColumn + len(strings.TrimSuffix(tc.spelling, ","))},
+			}}
+			definition := locations(t, run(t, open, request("textDocument/definition", uri, tc.useLine, useColumn+1, false)))
+			if !reflect.DeepEqual(definition, []Location{declaration}) {
+				t.Errorf("definition = %+v, want %+v", definition, declaration)
+			}
+			found := locations(t, run(t, open, request("textDocument/references", uri, tc.declLine, declColumn, false)))
+			if !reflect.DeepEqual(found, []Location{use}) {
+				t.Errorf("references = %+v, want %+v", found, use)
+			}
+		})
+	}
+	literal := strings.Index(lines[9], `"title"`)
+	if found := locations(t, run(t, open, request("textDocument/definition", uri, 9, literal+1, false))); len(found) != 0 {
+		t.Errorf("default literal resolved to %+v", found)
 	}
 }
