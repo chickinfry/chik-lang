@@ -291,9 +291,15 @@ func TestReferencesResolveSchemaConstraintColumns(t *testing.T) {
 				Start: Position{Line: tc.useLine, Character: useColumn},
 				End:   Position{Line: tc.useLine, Character: useColumn + len(strings.TrimSuffix(tc.spelling, ","))},
 			}}
-			definition := locations(t, run(t, open, request("textDocument/definition", uri, tc.useLine, useColumn+1, false)))
-			if !reflect.DeepEqual(definition, []Location{declaration}) {
-				t.Errorf("definition = %+v, want %+v", definition, declaration)
+			for _, column := range []int{useColumn + 1, use.Range.End.Character} {
+				definition := locations(t, run(t, open, request("textDocument/definition", uri, tc.useLine, column, false)))
+				if !reflect.DeepEqual(definition, []Location{declaration}) {
+					t.Errorf("definition at column %d = %+v, want %+v", column, definition, declaration)
+				}
+			}
+			fromEnd := locations(t, run(t, open, request("textDocument/references", uri, tc.useLine, use.Range.End.Character, false)))
+			if !reflect.DeepEqual(fromEnd, []Location{use}) {
+				t.Errorf("references from end of use = %+v, want %+v", fromEnd, use)
 			}
 			found := locations(t, run(t, open, request("textDocument/references", uri, tc.declLine, declColumn, false)))
 			if !reflect.DeepEqual(found, []Location{use}) {

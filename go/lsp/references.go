@@ -215,15 +215,22 @@ func (d *semanticDocument) resolve(position Position) []Location {
 		return nil
 	}
 	offset := d.doc.offset(position)
+	var left []Location
 	for _, token := range d.file.Tokens {
-		if token.Start <= offset && offset < token.End {
-			if target, ok := d.resolveToken(token); ok {
-				return []Location{target}
-			}
+		if token.Start > offset {
 			break
 		}
+		if token.End < offset {
+			continue
+		}
+		if target, ok := d.resolveToken(token); ok {
+			if offset < token.End {
+				return []Location{target}
+			}
+			left = []Location{target}
+		}
 	}
-	return nil
+	return left
 }
 
 func (s *server) references(out io.Writer, message *Message) error {
