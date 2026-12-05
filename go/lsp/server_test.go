@@ -64,6 +64,30 @@ func TestInitializeAdvertisesTheFeaturesAnEditorNeeds(t *testing.T) {
 	}
 }
 
+const sharedWorkspaceURI = "file://review-share.invalid/team/chik"
+
+func TestInitializeWithNonLocalWorkspace(t *testing.T) {
+	uri := sharedWorkspaceURI + "/types.chik"
+	open := fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"languageId":"chik","version":1,"text":"types { Post = { id: id } }\n"}}}`, uri)
+	for _, tc := range []struct{ name, params string }{
+		{"rootUri", fmt.Sprintf(`{"rootUri":%q}`, sharedWorkspaceURI)},
+		{"workspaceFolders", fmt.Sprintf(`{"workspaceFolders":[{"uri":%q,"name":"shared"}]}`, sharedWorkspaceURI)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			init := fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":%s}`, tc.params)
+			replies := run(t, init, open, request("textDocument/definition", uri, 0, 8, false))
+			if len(replies) == 0 || replies[0].Error != nil || !strings.Contains(string(replies[0].Result), "definitionProvider") {
+				t.Fatalf("initialize failed: %+v", replies)
+			}
+			found := locations(t, replies)
+			want := Location{URI: uri, Range: Range{Start: Position{Character: 8}, End: Position{Character: 12}}}
+			if !slices.Equal(found, []Location{want}) {
+				t.Errorf("definition in opened document = %+v, want %+v", found, want)
+			}
+		})
+	}
+}
+
 func TestWorkspaceFileURIRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "types #1.chik")
@@ -80,6 +104,7 @@ func TestWorkspaceFileURIRoundTrip(t *testing.T) {
 	for _, tc := range []struct{ name, params string }{
 		{"rootUri", fmt.Sprintf(`{"rootUri":%q}`, clientURI(root))},
 		{"workspaceFolders", fmt.Sprintf(`{"workspaceFolders":[{"uri":%q,"name":"project"}]}`, clientURI(root))},
+		{"mixedWorkspaceFolders", fmt.Sprintf(`{"workspaceFolders":[{"uri":%q,"name":"shared"},{"uri":%q,"name":"project"}]}`, sharedWorkspaceURI, clientURI(root))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			uri := clientURI(path)

@@ -90,14 +90,9 @@ func (s *server) handle(message *Message, out io.Writer) error {
 		}
 		s.roots = nil
 		for _, root := range roots {
-			if root == "" {
-				continue
+			if path, ok := localFilePath(root); ok {
+				s.roots = append(s.roots, path)
 			}
-			path, ok := localFilePath(root)
-			if !ok {
-				return s.badParams(out, message)
-			}
-			s.roots = append(s.roots, path)
 		}
 		return s.reply(out, message.ID, map[string]any{
 			"capabilities": map[string]any{
