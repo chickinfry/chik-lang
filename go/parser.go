@@ -371,7 +371,7 @@ func (p *parser) operation(path string) *Node {
 	if internal {
 		name = p.next()
 	}
-	operation := &Node{Kind: NodeOperation, Name: name.Text, Internal: internal}
+	operation := &Node{Kind: NodeOperation, Name: name.Text, NameRange: nodeRange(name, name), Internal: internal}
 	pricePath := path + ".operations." + name.Text + ".price"
 	path = path + "." + name.Text
 	p.expect("(", path)
@@ -528,9 +528,12 @@ func (p *parser) typeDecl(path string) *Node {
 		if p.expect("{", path+"."+start.Text) {
 			variants := 0
 			for p.at().Kind == Ident {
-				p.next()
+				tag := p.next()
+				variant := &Node{Kind: NodeField, Name: tag.Text, NameRange: nodeRange(tag, tag)}
 				p.expect(":", path+"."+start.Text)
-				p.typeExpr(path+"."+start.Text, true)
+				variant.Children = p.typeExpr(path+"."+start.Text, true)
+				variant.Range = nodeRange(tag, p.tokens[p.pos-1])
+				node.Children = append(node.Children, variant)
 				p.endEntry(path + "." + start.Text)
 				variants++
 			}
