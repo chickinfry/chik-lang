@@ -891,6 +891,10 @@
         {
           "type": "STRING",
           "value": "clients"
+        },
+        {
+          "type": "STRING",
+          "value": "jobs"
         }
       ]
     },

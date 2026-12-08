@@ -164,9 +164,9 @@ module.exports = grammar({
       optional(";"),
     ),
 
-    // project.chik, schema.chik, auth.chik and clients.chik share one shape:
-    // named sections holding key/value entries. Which keys each role allows
-    // is a schema question the Go parser answers.
+    // project.chik, schema.chik, auth.chik, clients.chik and jobs.chik share
+    // one shape: named sections holding key/value entries. Which keys each
+    // role allows is a schema question the Go parser answers.
     //
     // extensions.chik is not here on purpose. The roles decision retired it
     // and moved its one entry into project.chik under `capabilities`, so a
@@ -179,7 +179,7 @@ module.exports = grammar({
     ),
 
     block_role: _ => choice(
-      "project", "database", "auth", "clients",
+      "project", "database", "auth", "clients", "jobs",
     ),
 
     _config_item: $ => choice(

@@ -24,6 +24,7 @@
   "database"
   "auth"
   "clients"
+  "jobs"
   "map"
   "Page"
 ] @keyword

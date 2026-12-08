@@ -21,7 +21,7 @@ const specDir = join(root, "spec");
 const localBinary = join(grammarDir, "node_modules", ".bin", "tree-sitter");
 const treeSitter = existsSync(localBinary) ? localBinary : "tree-sitter";
 
-const blockKeywords = ["project", "database", "auth", "clients", "types", "services", "routes"];
+const blockKeywords = ["project", "database", "auth", "clients", "jobs", "types", "services", "routes"];
 const wholeFile = new RegExp("^(" + blockKeywords.join("|") + ")\\s*\\{", "m");
 const operation = /^[a-z_][a-z0-9_]*\s*\(/;
 

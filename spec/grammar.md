@@ -6,7 +6,7 @@ draft and a later decision disagree, the decision wins and this page records it.
 
 ## Files
 
-A project declares up to five role files under `chik/`:
+A project declares up to six role files under `chik/`:
 
 | File | Declares |
 | --- | --- |
@@ -15,6 +15,7 @@ A project declares up to five role files under `chik/`:
 | `auth.chik` | Authentication policy. |
 | `project.chik` | Project name, generation targets, storage, named KV stores, named AI connections, vault, realtime, and the control-plane key. |
 | `clients.chik` | Named client applications. |
+| `jobs.chik` | Scheduled jobs. |
 
 Every file is UTF-8. A file may use either line ending, and a formatter
 normalizes to LF.

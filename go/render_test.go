@@ -2,9 +2,11 @@ package chiklang
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -229,6 +231,152 @@ func TestProjectRefusesInvalidAIConnection(t *testing.T) {
 		}
 		if data, err := ToYAML(file); len(data) != 0 || err == nil {
 			t.Fatalf("ToYAML(%q) = %q, %v", source, data, err)
+		}
+	}
+}
+
+// TestJobsRenderToYAML pins the YAML a jobs block renders to: one jobs key, the
+// keys the author wrote in that order, no defaults, and values that keep their
+// type on the way through the YAML reader.
+func TestJobsRenderToYAML(t *testing.T) {
+	source := "jobs {\n" +
+		"  daily_digest {\n" +
+		"    operation: \"posts.digest\"\n" +
+		"    input: { value: \"scheduled\", port: 080, ratio: 1.50, whole: 2.0, flag: true, note: null, mode: fast, tags: [\"a\", 2] }\n" +
+		"    schedule: { cron: \"  30   9 * * * \" }\n" +
+		"    time_zone: \"Asia/Seoul\"\n" +
+		"    timeout_seconds: 600\n" +
+		"  }\n" +
+		"  cleanup {\n" +
+		"    operation: \"posts.prune\"\n" +
+		"    schedule: { preset: \"daily\" }\n" +
+		"    retries: 0\n" +
+		"    checkin_margin: 3\n" +
+		"    failure_threshold: 2\n" +
+		"    recovery_threshold: 4\n" +
+		"  }\n" +
+		"}\n"
+	file := Parse("chik/jobs.chik", source)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	data, err := ToYAML(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "jobs:\n" +
+		"  \"daily_digest\":\n" +
+		"    operation: \"posts.digest\"\n" +
+		"    input: {\"value\": \"scheduled\", \"port\": 80, \"ratio\": 1.5, \"whole\": 2.0, \"flag\": true, \"note\": null, \"mode\": \"fast\", \"tags\": [\"a\", 2]}\n" +
+		"    schedule: {cron: \"30 9 * * *\"}\n" +
+		"    time_zone: \"Asia/Seoul\"\n" +
+		"    timeout_seconds: 600\n" +
+		"  \"cleanup\":\n" +
+		"    operation: \"posts.prune\"\n" +
+		"    schedule: {preset: \"daily\"}\n" +
+		"    retries: 0\n" +
+		"    checkin_margin: 3\n" +
+		"    failure_threshold: 2\n" +
+		"    recovery_threshold: 4\n"
+	if string(data) != want {
+		t.Fatalf("rendered YAML differs\nwant:\n%s\ngot:\n%s", want, data)
+	}
+	// The input is written as a flow mapping, so it is YAML and the reader has
+	// to see the values the file spells.
+	var decoded struct {
+		Jobs map[string]struct {
+			Input map[string]any `yaml:"input"`
+		} `yaml:"jobs"`
+	}
+	if err := yaml.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("rendered YAML does not decode: %v", err)
+	}
+	input := decoded.Jobs["daily_digest"].Input
+	if input["port"] != 80 || input["ratio"] != 1.5 || input["whole"] != float64(2) ||
+		input["flag"] != true || input["note"] != nil || input["mode"] != "fast" {
+		t.Fatalf("input decoded as %#v", input)
+	}
+}
+
+// TestEmptyJobsBlockRendersAnEmptyMapping keeps an empty block from becoming a
+// null jobs key, which the YAML form reads as a broken declaration.
+func TestEmptyJobsBlockRendersAnEmptyMapping(t *testing.T) {
+	data, err := ToYAML(Parse("chik/jobs.chik", "jobs {\n}\n"))
+	if err != nil || string(data) != "jobs: {}\n" {
+		t.Fatalf("rendered = %q, %v", data, err)
+	}
+}
+
+// TestJobsRefuseBrokenRules covers each rule the text of a jobs file can
+// break. The refusal names the job and the key, so a reader finds the line
+// without compiling the project.
+func TestJobsRefuseBrokenRules(t *testing.T) {
+	const operation, schedule = `operation: "posts.digest"`, `schedule: { preset: "daily" }`
+	// A job is valid until a line after the two it needs breaks a rule.
+	job := func(lines ...string) string {
+		return "jobs {\n  a {\n    " + strings.Join(lines, "\n    ") + "\n  }\n}\n"
+	}
+	with := func(lines ...string) string {
+		return job(append([]string{operation, schedule}, lines...)...)
+	}
+	// refuse checks that a syntactically valid file is refused at its path with
+	// the rule it broke, and that the refusal carries a file and position.
+	refuse := func(t *testing.T, source, path, want string) {
+		t.Helper()
+		file := Parse("chik/jobs.chik", source)
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("the source should parse: %+v", file.Diagnostics)
+		}
+		data, err := ToYAML(file)
+		var declaration *Error
+		if data != nil || !errors.As(err, &declaration) {
+			t.Fatalf("ToYAML = %q, %v", data, err)
+		}
+		diagnostic := declaration.Diagnostics[0]
+		if diagnostic.Code != CodeConvertUnsupported || diagnostic.Path != path || !strings.Contains(err.Error(), want) {
+			t.Fatalf("refusal = %+v, want %s at %s mentioning %q", diagnostic, CodeConvertUnsupported, path, want)
+		}
+		if !strings.Contains(err.Error(), "chik/jobs.chik:") {
+			t.Fatalf("refusal has no file and position:\n%v", err)
+		}
+	}
+	for _, test := range []struct{ name, source, path, want string }{
+		{"unknown key", with(`timezone: "UTC"`), "jobs.a.timezone", "timezone has no YAML form"},
+		{"key declared twice", with(`retries: 1`, `retries: 2`), "jobs.a.retries", "retries is declared twice"},
+		{"fractional check-in margin", with(`checkin_margin: 1.5`), "jobs.a.checkin_margin", "checkin_margin must be a whole number between 1 and 40320"},
+		{"time zone as a name", with(`time_zone: daily`), "jobs.a.time_zone", "time_zone must be a string"},
+		{"missing operation", job(schedule), "jobs.a", "a job needs operation"},
+		{"missing schedule", job(operation), "jobs.a", "a job needs schedule"},
+		{"unqualified operation", job(`operation: "digest"`, schedule), "jobs.a.operation", `operation must name an operation as "service.operation"`},
+		{"operation in the wrong case", job(`operation: "Posts.digest"`, schedule), "jobs.a.operation", `operation must name an operation as "service.operation"`},
+		{"schedule with neither", job(operation, `schedule: {}`), "jobs.a.schedule", "schedule must specify exactly one of cron or preset"},
+		{"schedule with both", job(operation, `schedule: { cron: "0 0 * * *", preset: "daily" }`), "jobs.a.schedule", "schedule must specify exactly one of cron or preset"},
+		{"unknown preset", job(operation, `schedule: { preset: "hourley" }`), "jobs.a.schedule.preset", "unsupported schedule preset"},
+		{"cron with four fields", job(operation, `schedule: { cron: "0 0 * *" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
+		{"cron descriptor", job(operation, `schedule: { cron: "@daily" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
+		{"cron with a time zone prefix", job(operation, `schedule: { cron: "CRON_TZ=UTC 0 0 * * *" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
+		{"input that is not a mapping", with(`input: []`), "jobs.a.input", "input must be a mapping"},
+		{"input value with no form", with(`input: { a: 1.2.3 }`), "jobs.a.input", "input must hold only strings, numbers, booleans, null, lists, and mappings"},
+		{"input key declared twice", with(`input: { a: 1, a: 2 }`), "jobs.a.input", "input must hold only strings, numbers, booleans, null, lists, and mappings"},
+		{"integer too large for 64 bits", with(`input: { a: 99999999999999999999 }`), "jobs.a.input", "input must hold only strings, numbers, booleans, null, lists, and mappings"},
+		{"input above the size limit", with(`input: { text: "` + strings.Repeat("a", 4<<20) + `" }`), "jobs.a.input", "input must be no larger than 4 MiB"},
+		{"job name in the wrong case", "jobs {\n  Daily {\n    " + operation + "\n    " + schedule + "\n  }\n}\n", "jobs.Daily", "job names use lower_snake_case"},
+		{"job name declared twice", "jobs {\n  a {\n    " + operation + "\n    " + schedule + "\n  }\n  a {\n    " + operation + "\n    " + schedule + "\n  }\n}\n", "jobs.a", `job "a" is declared twice`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			refuse(t, test.source, test.path, test.want)
+		})
+	}
+	// Each whole-number key keeps its own bounds, so each is pinned on both ends.
+	for key, bounds := range map[string][2]int{
+		"timeout_seconds": {1, 600}, "retries": {0, 10}, "checkin_margin": {1, 40320},
+		"failure_threshold": {1, 720}, "recovery_threshold": {1, 720},
+	} {
+		for _, value := range []int{bounds[0] - 1, bounds[1] + 1} {
+			t.Run(key+" "+strconv.Itoa(value), func(t *testing.T) {
+				refuse(t, with(key+": "+strconv.Itoa(value)), "jobs.a."+key,
+					fmt.Sprintf("%s must be a whole number between %d and %d", key, bounds[0], bounds[1]))
+			})
 		}
 	}
 }

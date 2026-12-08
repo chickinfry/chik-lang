@@ -148,6 +148,41 @@ auth {
           (config_entry name: (identifier) value: (config_value (number))))))))
 
 ==================
+jobs block
+==================
+
+jobs {
+  daily_digest {
+    operation: "posts.digest";
+    schedule: { cron: "30 9 * * *" };
+  }
+  cleanup {
+    schedule: { preset: "hourly" };
+  }
+}
+
+---
+
+(source_file
+  (config_block
+    role: (block_role)
+    (config_section
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry
+        name: (identifier)
+        value: (config_value
+          (config_record
+            (config_entry name: (identifier) value: (config_value (string)))))))
+    (config_section
+      name: (identifier)
+      (config_entry
+        name: (identifier)
+        value: (config_value
+          (config_record
+            (config_entry name: (identifier) value: (config_value (string)))))))))
+
+==================
 comments are extras
 ==================
 

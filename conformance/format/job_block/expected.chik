@@ -1,0 +1,11 @@
+jobs {
+  daily_digest {
+    operation: "posts.digest"
+    schedule: { cron: "30 9 * * *" }
+  }
+  // Weekday cleanup.
+  cleanup {
+    schedule: { preset: "hourly" }
+    retries: 0
+  }
+}

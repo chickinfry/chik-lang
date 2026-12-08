@@ -37,6 +37,8 @@ owns, including punctuation.
 | `ApiBlock` | decls | |
 | `ClientsBlock` | decls | |
 | `AuthBlock` | decls | |
+| `JobsBlock` | jobs | |
+| `Job` | decls | One named block per scheduled job. |
 | `ExtensionsBlock` | decls | |
 | `TypesBlock` | type decls | Later release; parsed but rejected by beta. |
 | `ServicesBlock` | services | |
