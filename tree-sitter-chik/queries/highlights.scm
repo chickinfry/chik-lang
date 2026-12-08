@@ -9,7 +9,10 @@
 
 (string) @string
 (number) @number
-(boolean) @constant.builtin
+[
+  (boolean)
+  "null"
+] @constant.builtin
 
 [
   "types"
@@ -19,6 +22,7 @@
   "union"
   "public"
   "internal"
+  "one_of"
   "at"
   "project"
   "database"

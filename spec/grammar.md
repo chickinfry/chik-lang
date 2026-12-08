@@ -41,11 +41,17 @@ routes     = "routes", "{", {route, [semi]}, "}" ;
 
 type_decl  = TypeName, "=", (record | union) ;
 service    = name, "{", "operations", "{", {operation, [semi]}, "}", "}" ;
-operation  = ["public" | "internal"], name, "(", [fields], ")", "->", record, ["at", method, path] ;
+operation  = ["public" | "internal"], name, "(", [fields], ")", [one_of], "->", record, ["at", method, path] ;
+one_of     = "one_of", "(", group, {",", group}, [","], ")" ;
+group      = name, ":", "[", name, {",", name}, [","], "]" ;
 route      = name, method, path ;
 
 fields     = field, {",", field}, [","] ;
-field      = name, ":", type ;
+field      = name, ":", type, ["optional"], ["=", literal] ;
+literal    = string | "null" | list | literal_record ;
+list       = "[", [literal, {",", literal}, [","]], "]" ;
+literal_record = "{", [literal_field, {",", literal_field}, [","]], "}" ;
+literal_field  = name, ":", literal ;
 record     = "{", [fields], "}" ;
 union      = "union", "(", name, ")", "{", variant, {variant, [semi]}, "}" ;
 variant    = name, ":", record ;
@@ -109,6 +115,22 @@ not a reserved keyword, so a field may be named `optional`.
 `optional` applies to input fields only. An output field is always present, so
 `optional` there is `CHK0303`.
 
+### Defaults
+
+A default is the value a request takes when the caller leaves the field out.
+It is written last, after `=`:
+
+```text
+create(title: string, subtitle: string optional = "Untitled", note: string? optional = null) -> { id: id }
+```
+
+A default requires `optional`, and it is allowed on input fields only. Either
+violation is `CHK0303`, reported at the `=`.
+
+A default is a literal: a string, `null`, a list, or a record of literals. A
+number, a boolean, or a bare name is `CHK0309`. The compiler rejects a default
+that does not match the field's type, such as `null` on a field without `?`.
+
 `T[]` is a list. `string?[]` is a list of nullable strings.
 `string[]?` is a nullable list. `T[][]` is a list of lists. `T??` is an
 error.
@@ -163,8 +185,38 @@ services {
 An operation without `public` is protected when the project uses
 authentication. In a project without authentication, `public` is an error.
 
+`public` is a word, not a reserved keyword. An operation may be named
+`public`, as one may be named `internal`.
+
 Names: type names are `UpperCamelCase`. Service, operation, field, route, and
 union tag names are `lower_snake_case`.
+
+### Input groups
+
+A group says the caller sends exactly one of the fields it names. It is
+written between the parameters and the arrow, so it sits with the input it
+constrains:
+
+```text
+services {
+  deployment {
+    operations {
+      preview(project_id: id, contract: string optional, id: id optional) one_of(target: [contract, id]) -> { id: id }
+    }
+  }
+}
+```
+
+`one_of(...)` holds one or more `group: [field, ...]` pairs, separated by
+commas. In YAML the clause is the operation's `one_of` map.
+
+The compiler checks a group against the operation's input. A group names at
+least two input fields. Each member is optional, has no default, and belongs
+to one group only.
+
+`one_of` is a word, not a reserved keyword. An operation may be named
+`one_of`: a group clause can follow only the closing parenthesis of a
+parameter list, so the two never meet.
 
 ### Addresses
 

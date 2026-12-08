@@ -179,6 +179,11 @@ var wordings = []wording{
 		Body: "A YAML declaration maps to more than one .chik form.\n\nConverting it would mean choosing an interpretation the author did not write, so the conversion refuses.",
 	},
 	{
+		Code: CodeInvalidDefault,
+		Help: "write a string, null, a list, or a record of those",
+		Body: "A default is not a literal the language can write.\n\nA default is a string, null, a list, or a record whose values are literals too. A number, a boolean, or a bare name has no default form.",
+	},
+	{
 		Code:  CodeOutsideBeta,
 		Help:  "use the alpha form of this declaration or wait for the release that adds it",
 		Notes: []string{"the alpha covers exactly what chik/*.yml declares today"},

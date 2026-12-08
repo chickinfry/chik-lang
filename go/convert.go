@@ -489,13 +489,39 @@ func convertAPI(mapping *yaml.Node) (string, []Diagnostic) {
 				}
 				out.WriteString(commentFor(operation, "internal", "      "))
 			}
-			fmt.Fprintf(&out, "      %s%s%s -> %s%s\n", prefix, operationName,
-				convertParams(opFields["input"]), convertResult(opFields["output"]), trailingComment(operation))
+			if flag := opFields["public"]; flag != nil {
+				if strings.EqualFold(flag.Value, "true") {
+					prefix = "public "
+				}
+				out.WriteString(commentFor(operation, "public", "      "))
+			}
+			fmt.Fprintf(&out, "      %s%s%s%s -> %s%s\n", prefix, operationName,
+				convertParams(opFields["input"]), convertGroups(opFields["one_of"]),
+				convertResult(opFields["output"]), trailingComment(operation))
 		}
 		out.WriteString("    }\n  }\n")
 	}
 	out.WriteString("}\n")
 	return out.String(), nil
+}
+
+// convertGroups renders an operation's one_of clause. Groups are sorted by
+// name, as services and operations are, so the file does not depend on the
+// YAML key order.
+func convertGroups(node *yaml.Node) string {
+	if node == nil {
+		return ""
+	}
+	groups := fields(node)
+	clauses := make([]string, 0, len(groups))
+	for _, group := range slices.Sorted(maps.Keys(groups)) {
+		var members []string
+		for _, member := range groups[group].Content {
+			members = append(members, member.Value)
+		}
+		clauses = append(clauses, group+": ["+strings.Join(members, ", ")+"]")
+	}
+	return " one_of(" + strings.Join(clauses, ", ") + ")"
 }
 
 // commentFor renders the comment written above a named entry. YAML attaches it
@@ -526,7 +552,7 @@ func convertParams(input *yaml.Node) string {
 	}
 	var parts []string
 	for _, entry := range pairs(input) {
-		parts = append(parts, entry.name+": "+convertFieldType(entry.node)+optionalSuffix(entry.node))
+		parts = append(parts, entry.name+": "+convertFieldType(entry.node)+optionalSuffix(entry.node)+defaultSuffix(entry.node))
 	}
 	return "(" + strings.Join(parts, ", ") + ")"
 }
@@ -572,11 +598,9 @@ func fieldHasRecord(node *yaml.Node) bool {
 	return kind == "object" || kind == "list" && len(fields(meta["items"])) > 0
 }
 
-// convertFieldType reads the YAML field metadata: type, items, nullable, and
-// optional. A default or one_of group has no beta form yet.
-// convertFieldType reads one API field. It refuses anything it cannot express
-// rather than dropping it: a lost one_of group or default would change the
-// declaration silently.
+// convertFieldType reads one API field: its type, and the nullable and
+// optional modifiers. A one_of group on a list field's items has no form, so
+// the field is left for checkConvertible to refuse rather than dropping it.
 func convertFieldType(node *yaml.Node) string {
 	meta := fields(node)
 	if meta["one_of"] != nil {
@@ -596,7 +620,7 @@ func convertFieldType(node *yaml.Node) string {
 		}
 		parts := make([]string, 0, len(entries))
 		for _, entry := range entries {
-			parts = append(parts, entry.name+": "+convertFieldType(entry.node)+optionalSuffix(entry.node))
+			parts = append(parts, entry.name+": "+convertFieldType(entry.node)+optionalSuffix(entry.node)+defaultSuffix(entry.node))
 		}
 		result = "{ " + strings.Join(parts, ", ") + " }"
 		if kind == "list" {
@@ -605,13 +629,58 @@ func convertFieldType(node *yaml.Node) string {
 	case "":
 		return "string"
 	}
-	if meta["default"] != nil {
-		return ""
-	}
 	if nullable := meta["nullable"]; nullable != nil && nullable.Value == "true" {
 		result += "?"
 	}
 	return result
+}
+
+// defaultSuffix renders an input default after the field's modifiers:
+// `string optional = ""`. checkConvertible refuses a default the grammar
+// cannot write, so a default that reaches here renders or the field does not.
+func defaultSuffix(node *yaml.Node) string {
+	literal, ok := literalValue(fields(node)["default"])
+	if !ok {
+		return ""
+	}
+	return " = " + literal
+}
+
+// literalValue renders a YAML scalar, sequence, or mapping as a .chik
+// literal. A string is quoted, null stays null, and a list or a record keeps
+// its shape.
+func literalValue(node *yaml.Node) (string, bool) {
+	if node == nil {
+		return "", false
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		if node.Tag == "!!null" {
+			return "null", true
+		}
+		return literal(node)
+	case yaml.SequenceNode:
+		var items []string
+		for _, item := range node.Content {
+			value, ok := literalValue(item)
+			if !ok {
+				return "", false
+			}
+			items = append(items, value)
+		}
+		return "[" + strings.Join(items, ", ") + "]", true
+	case yaml.MappingNode:
+		var entries []string
+		for _, entry := range pairs(node) {
+			value, ok := literalValue(entry.node)
+			if !ok {
+				return "", false
+			}
+			entries = append(entries, entry.name+": "+value)
+		}
+		return "{" + strings.Join(entries, ", ") + "}", true
+	}
+	return "", false
 }
 
 // optionalSuffix renders the optional marker. A field that may be omitted is

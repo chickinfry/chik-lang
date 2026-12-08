@@ -72,6 +72,35 @@ module.exports = grammar({
       ":",
       field("type", $._type),
       optional(field("optional", $.optional_modifier)),
+      optional($.default_literal),
+    ),
+
+    // The value an input field takes when the caller omits it. It is a
+    // literal, never a type: a string, null, a list, or a record of literals.
+    default_literal: $ => seq("=", field("value", $.literal)),
+
+    literal: $ => choice($.string, "null", $.literal_list, $.literal_record),
+
+    literal_list: $ => seq("[", optional($.literal_item_list), "]"),
+
+    literal_item_list: $ => seq(
+      $.literal,
+      repeat(seq(",", $.literal)),
+      optional(","),
+    ),
+
+    literal_record: $ => seq("{", optional($.literal_field_list), "}"),
+
+    literal_field_list: $ => seq(
+      $.literal_field,
+      repeat(seq(",", $.literal_field)),
+      optional(","),
+    ),
+
+    literal_field: $ => seq(
+      field("name", $.identifier),
+      ":",
+      field("value", $.literal),
     ),
 
     _type: $ => choice(
@@ -115,9 +144,31 @@ module.exports = grammar({
       "(",
       optional($.parameter_list),
       ")",
+      optional($.one_of_clause),
       "->",
       $.record,
       optional($.address),
+    ),
+
+    // Groups written between an operation's parameters and its result. Each
+    // names input fields of which the caller sends exactly one.
+    one_of_clause: $ => seq(
+      "one_of",
+      "(",
+      $.one_of_group,
+      repeat(seq(",", $.one_of_group)),
+      optional(","),
+      ")",
+    ),
+
+    one_of_group: $ => seq(
+      field("name", $.identifier),
+      ":",
+      "[",
+      field("member", $.identifier),
+      repeat(seq(",", field("member", $.identifier))),
+      optional(","),
+      "]",
     ),
 
     parameter_list: $ => seq(
@@ -134,6 +185,7 @@ module.exports = grammar({
       // field named optional still parses. It marks an input the caller may
       // omit, which is a different thing from the nullable `?` modifier.
       optional(field("optional", $.optional_modifier)),
+      optional($.default_literal),
     ),
 
     // A named node so an editor can highlight the marker and a test can prove

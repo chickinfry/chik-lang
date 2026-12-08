@@ -46,7 +46,7 @@
       "patterns": [
         {
           "name": "keyword.control.chik",
-          "match": "\\b(types|services|routes|operations|union|public|internal|at)\\b"
+          "match": "\\b(types|services|routes|operations|union|public|internal|one_of|at)\\b"
         },
         {
           "name": "keyword.other.role.chik",
@@ -93,7 +93,7 @@
     "field": {
       "patterns": [
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*((?!true\\b|false\\b)[A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*((?!true\\b|false\\b|null\\b)[A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
             "1": { "name": "variable.other.property.chik" },
             "2": { "name": "support.type.chik" }
@@ -127,7 +127,7 @@
       "patterns": [
         {
           "name": "constant.language.boolean.chik",
-          "match": "\\b(true|false)\\b"
+          "match": "\\b(true|false|null)\\b"
         }
       ]
     },

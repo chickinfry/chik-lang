@@ -363,16 +363,22 @@ func (p *parser) service() *Node {
 	return node
 }
 
-// operation parses `name(params) -> { fields };`.
+// operation parses `[public | internal] name(params) [one_of(...)] -> { fields }`.
 func (p *parser) operation(path string) *Node {
 	start := p.next()
 	name := start
-	internal := start.Text == "internal" && p.at().Kind == Ident
-	if internal {
+	internal, public := false, false
+	switch {
+	case start.Text == "internal" && p.at().Kind == Ident:
+		internal = true
+		name = p.next()
+	case start.Text == "public" && p.at().Kind == Ident:
+		public = true
 		name = p.next()
 	}
-	operation := &Node{Kind: NodeOperation, Name: name.Text, NameRange: nodeRange(name, name), Internal: internal}
+	operation := &Node{Kind: NodeOperation, Name: name.Text, NameRange: nodeRange(name, name), Internal: internal, Public: public}
 	pricePath := path + ".operations." + name.Text + ".price"
+	groupPath := path + ".operations." + name.Text + ".one_of"
 	path = path + "." + name.Text
 	p.expect("(", path)
 	for p.at().Kind == Ident {
@@ -385,6 +391,9 @@ func (p *parser) operation(path string) *Node {
 			p.next()
 			param.Optional = true
 		}
+		if p.atPunct("=") {
+			param.Default = p.defaultLiteral(path+"."+paramStart.Text, true, param.Optional)
+		}
 		param.Range = nodeRange(paramStart, p.at())
 		operation.Children = append(operation.Children, param)
 		if p.atPunct(",") {
@@ -394,6 +403,12 @@ func (p *parser) operation(path string) *Node {
 		break
 	}
 	p.expect(")", path)
+	// The groups constrain the input, so they are written with it, before the
+	// arrow. After `)` nothing else may follow, so the word is never read as
+	// the name of the next operation.
+	if p.atIdent("one_of") && p.peek(1).Kind == Punct && p.peek(1).Text == "(" {
+		operation.Children = append(operation.Children, p.oneOf(groupPath))
+	}
 	if !(p.atPunct("-") && p.peek(1).Kind == Punct && p.peek(1).Text == ">") {
 		p.fail(CodeExpectedToken, path, "expected ->")
 		p.skipToSemicolon()
@@ -416,6 +431,98 @@ func (p *parser) operation(path string) *Node {
 	operation.Range = nodeRange(start, p.tokens[p.pos-1])
 	p.endEntry(path)
 	return operation
+}
+
+// oneOf parses the group clause written between an operation's parameters and
+// its result, such as `one_of(target: [contract, id])`. Each group names
+// input fields, and the caller sends exactly one of them. The compiler checks
+// each name against the operation's input. Here a member is a plain name, not
+// a type reference, so the language server does not read it as one.
+func (p *parser) oneOf(path string) *Node {
+	keyword := p.next()
+	node := &Node{Kind: NodeOperationOneOf, Path: path, NameRange: nodeRange(keyword, keyword)}
+	p.expect("(", path)
+	for p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+		start := p.next()
+		p.next()
+		group := &Node{Kind: NodeEntry, Name: start.Text, Path: path + "." + start.Text, NameRange: nodeRange(start, start)}
+		p.expect("[", group.Path)
+		for p.at().Kind == Ident {
+			group.Tokens = append(group.Tokens, p.next())
+			if p.atPunct(",") {
+				p.next()
+				continue
+			}
+			break
+		}
+		end := p.at()
+		p.expect("]", group.Path)
+		group.Range = nodeRange(start, end)
+		node.Children = append(node.Children, group)
+		if p.atPunct(",") {
+			p.next()
+			continue
+		}
+		break
+	}
+	end := p.at()
+	p.expect(")", path)
+	node.Range = nodeRange(keyword, end)
+	return node
+}
+
+// defaultLiteral parses the literal after `=` and reports where a default is
+// not allowed. The compiler enforces the same two rules, but on the YAML a
+// .chik file renders, where no position matches what the author wrote.
+func (p *parser) defaultLiteral(path string, input, optional bool) *Node {
+	equal := p.next()
+	switch {
+	case !input:
+		p.diags = append(p.diags, Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path,
+			Message: "a default is allowed only on input fields", Range: nodeRange(equal, equal),
+		})
+	case !optional:
+		p.diags = append(p.diags, Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path,
+			Message: "a default requires optional", Range: nodeRange(equal, equal),
+		})
+	}
+	nodes := p.value(path)
+	if len(nodes) != 1 || !p.checkLiteral(nodes[0], path) {
+		return nil
+	}
+	return &Node{Kind: NodeDefaultLiteral, Path: path, Children: nodes, Range: nodes[0].Range}
+}
+
+// checkLiteral reports the first value the grammar cannot write as a default.
+// A default is a string, null, a list, or a record, and every value inside is
+// one too.
+func (p *parser) checkLiteral(node *Node, path string) bool {
+	switch {
+	case node.Kind == NodeTypeRef && len(node.Tokens) == 1 &&
+		(node.Tokens[0].Kind == String || node.Tokens[0].Kind == Ident && node.Tokens[0].Text == "null"):
+		return true
+	case node.Kind == NodeTypeList:
+		for _, item := range node.Children {
+			if !p.checkLiteral(item, path) {
+				return false
+			}
+		}
+		return true
+	case node.Kind == NodeTypeRecord && node.Name == "":
+		for _, entry := range node.Children {
+			if len(entry.Children) != 1 || !p.checkLiteral(entry.Children[0], path) {
+				return false
+			}
+		}
+		return true
+	}
+	p.diags = append(p.diags, Diagnostic{
+		Code: CodeInvalidDefault, Severity: "error", Path: path,
+		Message: "a default is a string, null, a list, or a record of those", Range: node.Range,
+	})
+	return false
 }
 
 func (p *parser) skipToSemicolon() {
@@ -448,6 +555,9 @@ func (p *parser) fields(path string, input bool) []*Node {
 					Range:   nodeRange(modifier, modifier),
 				})
 			}
+		}
+		if p.atPunct("=") {
+			field.Default = p.defaultLiteral(path+"."+start.Text, input, field.Optional)
 		}
 		field.Range = nodeRange(start, p.at())
 		nodes = append(nodes, field)

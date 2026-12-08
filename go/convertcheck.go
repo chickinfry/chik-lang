@@ -224,7 +224,7 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 				c.refuse(child, operationPriceUnavailableMessage)
 			}
 			if context == apiOperation || context == apiField {
-				c.checkKey(entry.name, child, entry.node)
+				c.checkKey(entry.name, child, entry.node, node, context)
 			}
 			c.walk(entry.node, child, context.child(entry.name))
 		}
@@ -337,16 +337,80 @@ func (c *convertCheck) checkProjectAI(node *yaml.Node) {
 	}
 }
 
-// checkKey refuses the keys the beta grammar cannot express.
-func (c *convertCheck) checkKey(name, path string, value *yaml.Node) {
+// checkKey refuses the operation and field keys the grammar cannot express.
+// owner is the mapping the key sits on, which for a field's default is where
+// its optional marker lives.
+func (c *convertCheck) checkKey(name, path string, value, owner *yaml.Node, context apiMapping) {
 	switch name {
 	case "one_of":
-		c.refuse(path, "one_of groups have no .chik form yet; keep this declaration in YAML")
+		// A group on an operation names its input fields. A group inside a
+		// list field names the fields of each item, and that has no form yet.
+		if context == apiField {
+			c.refuse(path, "a one_of group on a list field's items has no .chik form yet; keep this declaration in YAML")
+		} else if !groupMap(value) {
+			c.refuse(path, "one_of must map group names to lists of input field names")
+		}
 	case "default":
-		c.refuse(path, "an input default has no .chik form yet; keep this declaration in YAML")
-	case "offline", "method", "public":
-		if value.Kind != yaml.ScalarNode || value.Value != "false" || name == "public" {
+		if context != apiField {
+			c.refuse(path, "default is allowed only on input fields")
+			break
+		}
+		if !staticLiteral(value) {
+			c.refuse(path, "a default must be a string, null, a list, or a record of those")
+		}
+		if optional := fields(owner)["optional"]; optional == nil || optional.Tag != "!!bool" || optional.Value != "true" {
+			c.refuse(path, "default requires optional: true")
+		}
+	case "public":
+		if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
+			c.refuse(path, "public must be true or false")
+		}
+	case "offline", "method":
+		if value.Kind != yaml.ScalarNode || value.Value != "false" {
 			c.refuse(path, name+" has no .chik form yet; keep this declaration in YAML")
 		}
 	}
+}
+
+// groupMap reports whether a one_of value maps group names to lists of
+// names. The compiler decides what the names must refer to.
+func groupMap(node *yaml.Node) bool {
+	if node.Kind != yaml.MappingNode || len(node.Content) == 0 {
+		return false
+	}
+	for _, group := range pairs(node) {
+		if group.key.Tag != "!!str" || group.node.Kind != yaml.SequenceNode || len(group.node.Content) == 0 {
+			return false
+		}
+		for _, member := range group.node.Content {
+			if member.Kind != yaml.ScalarNode || member.Tag != "!!str" {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// staticLiteral reports whether a default is one the grammar can write: a
+// string, null, a list, or a record, with a literal inside each.
+func staticLiteral(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return node.Tag == "!!str" || node.Tag == "!!null"
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if !staticLiteral(item) {
+				return false
+			}
+		}
+		return true
+	case yaml.MappingNode:
+		for _, entry := range pairs(node) {
+			if !staticLiteral(entry.node) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

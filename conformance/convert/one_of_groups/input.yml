@@ -1,0 +1,12 @@
+services:
+  deployment:
+    operations:
+      preview_deployment:
+        input:
+          project_id: {type: id}
+          contract: {type: string, optional: true}
+          id: {type: id, optional: true}
+        one_of:
+          target: [contract, id]
+        output:
+          id: {type: id}

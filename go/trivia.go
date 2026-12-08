@@ -50,9 +50,13 @@ func collectLeaves(root *Node) []leaf {
 	var leaves []leaf
 	var walk func(*Node)
 	walk = func(node *Node) {
+		if node == nil {
+			return
+		}
 		for _, token := range node.Tokens {
 			leaves = append(leaves, leaf{start: token.Start, endLine: token.Line, node: node})
 		}
+		walk(node.Default)
 		for _, child := range node.Children {
 			walk(child)
 		}

@@ -1,0 +1,10 @@
+services:
+  account:
+    operations:
+      signup_documents:
+        public: true
+        output:
+          terms_version: {type: string}
+      get_status:
+        output:
+          status: {type: string}
