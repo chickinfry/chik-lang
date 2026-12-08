@@ -54,3 +54,66 @@ func TestSchemaTableKeysSurviveRendering(t *testing.T) {
 		t.Fatalf("table key lost its name:\n%s", text)
 	}
 }
+
+// TestSchemaNestedChecksSurviveRendering covers the lists a check holds. all
+// and any hold predicates, and rendering every item of a list as a quoted
+// string turned them into lists of empty strings that the compiler rejects.
+func TestSchemaNestedChecksSurviveRendering(t *testing.T) {
+	source := `database {
+  profile: "postgresql"
+  tables {
+    ledger {
+      columns {
+        id: { type: id }
+        direction: { type: integer }
+        status: { type: string }
+        closed_at: { type: timestamp }
+      }
+      checks {
+        direction_values { column: "direction", in: [-1, 1] }
+        direction_valid {
+          any: [
+            { column: "direction", eq: { value: -1 } },
+            { all: [{ column: "direction", eq: { value: 1 } }, { column: "status", non_blank: true }] },
+          ],
+        }
+        period {
+          when: { column: "status", ne: { value: "closed" } }
+          then: { all: [{ column: "closed_at", is_null: true }] }
+        }
+      }
+    }
+  }
+}
+`
+	file := Parse("chik/schema.chik", source)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	// Conversion writes a predicate list one item per line, so the layout has
+	// to be one the formatter leaves alone.
+	if got := Format(file); got != source {
+		t.Fatalf("format changed the nested checks\nwant:\n%s\ngot:\n%s", source, got)
+	}
+	assertRenderedYAML(t, "schema", source, []byte(`database:
+  profile: postgresql
+  tables:
+    ledger:
+      columns:
+        id: {type: id}
+        direction: {type: integer}
+        status: {type: string}
+        closed_at: {type: timestamp}
+      checks:
+        direction_values: {column: direction, in: [-1, 1]}
+        direction_valid:
+          any:
+            - {column: direction, eq: {value: -1}}
+            - all:
+                - {column: direction, eq: {value: 1}}
+                - {column: status, non_blank: true}
+        period:
+          when: {column: status, ne: {value: closed}}
+          then: {all: [{column: closed_at, is_null: true}]}
+`))
+}

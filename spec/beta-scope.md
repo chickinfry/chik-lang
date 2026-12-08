@@ -87,6 +87,15 @@ database {
       }
       checks {
         title_present { column: title, non_blank: true }
+        slug_present {
+          when: { column: title, ne: { value: "Untitled" } }
+          then: {
+            all: [
+              { column: slug, non_blank: true },
+              { column: slug, ne: { column: title } },
+            ],
+          }
+        }
       }
     }
   }
@@ -103,6 +112,12 @@ spellings of one declaration; write one of them, not both.
 A check predicate keeps the typed tree shape from YAML: `column`, `all`, `any`,
 `not`, `when`, `then`, `in`, `eq`, `ne`, `lt`, `lte`, `gt`, `gte`,
 `is_null`, `non_blank`.
+
+`all` and `any` hold a list of predicates and `in` holds a list of values. A
+list may stay on one line or break, with one item per line. A value keeps its
+type on the way to YAML: a number stays a number, so `in: [-1, 1]` compares
+with two integers, and a string that reads like another type is written in
+quotes, as in `in: ["0", "true"]`.
 
 ## api.chik
 

@@ -1,0 +1,23 @@
+database {
+  profile: "postgresql"
+  tables {
+    meter_readings {
+      columns {
+        id: { type: id, primary_key: true }
+        direction: { type: integer }
+        quantity: { type: integer }
+        label: { type: string }
+      }
+      checks {
+        direction_values { column: "direction", in: [-1, 1] }
+        quantity_range {
+          all: [
+            { column: "quantity", gte: { value: 0 } },
+            { column: "quantity", lt: { value: 1000000 } },
+          ],
+        }
+        label_values { column: "label", in: ["0", "true", "null"] }
+      }
+    }
+  }
+}

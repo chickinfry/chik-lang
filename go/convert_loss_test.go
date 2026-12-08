@@ -40,6 +40,25 @@ func TestConvertRefusesLoss(t *testing.T) {
 	}
 }
 
+// TestConvertKeepsWholeNumbers keeps a whole number a number. Quoting every
+// item of a list handed the compiler a list of strings for an integer column,
+// and a hexadecimal or padded spelling is no token the .chik lexer reads back.
+func TestConvertKeepsWholeNumbers(t *testing.T) {
+	source := []byte("database:\n  profile: postgresql\n  tables:\n    readings:\n      columns:\n        id: {type: id}\n        value: {type: integer}\n      checks:\n        values: {column: value, in: [0x1F, 007, +5, -1]}\n        single: {column: value, eq: {value: 010}}\n")
+	converted, diagnostics := Convert("schema", source)
+	if len(diagnostics) != 0 {
+		t.Fatalf("refused: %+v", diagnostics)
+	}
+	for _, want := range []string{"in: [31, 7, 5, -1]", "eq: { value: 8 }"} {
+		if !strings.Contains(converted, want) {
+			t.Fatalf("converted file lacks %q:\n%s", want, converted)
+		}
+	}
+	// The compiler reads a check value by the column type, so the numbers have
+	// to come back as the same integers the YAML spellings denote.
+	assertRenderedYAML(t, "schema", converted, []byte("database:\n  profile: postgresql\n  tables:\n    readings:\n      columns:\n        id: {type: id}\n        value: {type: integer}\n      checks:\n        values: {column: value, in: [31, 7, 5, -1]}\n        single: {column: value, eq: {value: 8}}\n"))
+}
+
 // TestConvertKeepsColumnDefault keeps the other half: a database column
 // default has a form, so it must convert rather than be refused.
 func TestConvertKeepsColumnDefault(t *testing.T) {

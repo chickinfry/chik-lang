@@ -1,0 +1,37 @@
+database {
+  profile: "postgresql"
+  tables {
+    ledger_entries {
+      columns {
+        id: { type: id, primary_key: true }
+        status: { type: string }
+        reason: { type: string, nullable: true }
+        opened_at: { type: timestamp }
+        closed_at: { type: timestamp, nullable: true }
+      }
+      checks {
+        reason_when_closed { when: { column: "status", eq: { value: "closed" } }, then: { column: "reason", non_blank: true } }
+        period_open {
+          when: { column: "status", ne: { value: "closed" } },
+          then: {
+            all: [
+              { column: "closed_at", is_null: true },
+              { column: "opened_at", is_null: false },
+            ],
+          },
+        }
+        period_consistent {
+          any: [
+            { column: "closed_at", is_null: true },
+            {
+              all: [
+                { column: "opened_at", is_null: false },
+                { column: "opened_at", lt: { column: "closed_at" } },
+              ],
+            },
+          ],
+        }
+      }
+    }
+  }
+}
