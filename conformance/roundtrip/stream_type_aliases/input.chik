@@ -1,0 +1,18 @@
+types {
+  BaseCode = string
+  Code = BaseCode
+  OptionalTag = string?
+  LineItem = { sku: BaseCode, tag: OptionalTag }
+  LineItemAlias = LineItem
+}
+streams {
+  orders {
+    retention_days: 30
+    fields: {
+      code: Code,
+      tag: OptionalTag,
+      fallback: Code?,
+      items: LineItemAlias[],
+    }
+  }
+}

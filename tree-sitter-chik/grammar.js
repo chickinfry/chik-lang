@@ -38,7 +38,7 @@ module.exports = grammar({
     type_declaration: $ => seq(
       field("name", $.identifier),
       "=",
-      choice($.record, $.union),
+      choice($._type, $.union),
     ),
 
     union: $ => seq(

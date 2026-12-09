@@ -1,0 +1,24 @@
+types {
+  BasePlan = string
+  Plan = BasePlan
+  OptionalNote = string?
+  LineItem = { sku: BasePlan, note: OptionalNote }
+  LineItemAlias = LineItem
+}
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        plan: Plan,
+        note: OptionalNote,
+        secondary: Plan?,
+        items: LineItemAlias[],
+      }
+    }
+  }
+}

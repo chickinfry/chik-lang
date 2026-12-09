@@ -1,0 +1,10 @@
+types {
+  A = Nope?
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { x: A? }
+  }
+}

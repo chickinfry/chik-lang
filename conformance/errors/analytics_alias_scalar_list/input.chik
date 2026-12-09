@@ -1,0 +1,12 @@
+types {
+  Tag = string
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { tags: Tag[] }
+    }
+  }
+}
