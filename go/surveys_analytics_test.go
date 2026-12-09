@@ -1137,6 +1137,7 @@ analytics {
   Meta = { source: BaseCode }?
   Row = { sku: Code, tag: OptionalTag }
   RowAlias = Row
+  Rows = RowAlias[]
 }
 
 streams {
@@ -1148,6 +1149,7 @@ streams {
       tag: OptionalTag,
       meta: Meta,
       items: RowAlias[],
+      more_items: Rows?,
     }
   }
 }
@@ -1166,6 +1168,7 @@ streams {
 		"tag: {type: string, nullable: true}",
 		"meta: {type: object, fields: {source: {type: string}}, nullable: true}",
 		"items: {type: list, items: {sku: {type: string}, tag: {type: string, nullable: true}}}",
+		"more_items: {type: list, items: {sku: {type: string}, tag: {type: string, nullable: true}}, nullable: true}",
 	} {
 		if !strings.Contains(string(sYAML), want) {
 			t.Fatalf("expected %q in streams YAML:\n%s", want, sYAML)
@@ -1232,67 +1235,126 @@ streams {
 	}
 
 	// Unknown and cyclic types must keep CodeUnknownType / CodeCyclicType
-	// on both Parse and ToYAML (never downgraded to CodeOutsideBeta).
+	// on both Parse and ToYAML (never downgraded to CodeOutsideBeta, even
+	// across multiple nullable layers, and never emitting duplicate CHK0301).
 	codeCases := []struct {
-		name     string
-		path     string
-		source   string
-		wantCode string
+		name      string
+		path      string
+		source    string
+		wantCode  string
+		wantCount int
 	}{
 		{
-			name:     "analytics unknown field ref",
-			path:     "chik/analytics.chik",
-			source:   "analytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: Nope }\n    }\n  }\n}\n",
-			wantCode: CodeUnknownType,
+			name:      "analytics unknown field ref",
+			path:      "chik/analytics.chik",
+			source:    "analytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: Nope }\n    }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
 		},
 		{
-			name:     "analytics unknown list element",
-			path:     "chik/analytics.chik",
-			source:   "analytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: Nope[] }\n    }\n  }\n}\n",
-			wantCode: CodeUnknownType,
+			name:      "analytics unknown list element",
+			path:      "chik/analytics.chik",
+			source:    "analytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: Nope[] }\n    }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
 		},
 		{
-			name:     "analytics unknown alias chain",
-			path:     "chik/analytics.chik",
-			source:   "types {\n  Alias = Nope\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: Alias }\n    }\n  }\n}\n",
-			wantCode: CodeUnknownType,
+			name:      "analytics unknown alias chain",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  Alias = Nope\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: Alias }\n    }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
 		},
 		{
-			name:     "analytics direct cyclic alias",
-			path:     "chik/analytics.chik",
-			source:   "types {\n  A = B\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: A }\n    }\n  }\n}\n",
-			wantCode: CodeCyclicType,
+			name:      "analytics unknown behind double nullable alias",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  A = Nope?\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: A? }\n    }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
 		},
 		{
-			name:     "analytics cyclic alias in list",
-			path:     "chik/analytics.chik",
-			source:   "types {\n  A = B\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: A[] }\n    }\n  }\n}\n",
-			wantCode: CodeCyclicType,
+			name:      "analytics direct cyclic alias",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  A = B\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: A }\n    }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 2,
 		},
 		{
-			name:     "stream unknown field ref",
-			path:     "chik/streams.chik",
-			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { x: Nope }\n  }\n}\n",
-			wantCode: CodeUnknownType,
+			name:      "analytics cyclic nullable alias chain",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  A = B?\n  B = A?\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: A }\n    }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 2,
 		},
 		{
-			name:     "stream unknown list element",
-			path:     "chik/streams.chik",
-			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { items: Nope[] }\n  }\n}\n",
-			wantCode: CodeUnknownType,
+			name:      "analytics cyclic alias with field nullable",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  A = B?\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: A? }\n    }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 2,
 		},
 		{
-			name:     "stream direct cyclic alias",
-			path:     "chik/streams.chik",
-			source:   "types {\n  A = B\n  B = A\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { x: A }\n  }\n}\n",
-			wantCode: CodeCyclicType,
+			name:      "analytics cyclic alias in list",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  A = B\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: A[] }\n    }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 2,
+		},
+		{
+			name:      "analytics direct list alias cycle",
+			path:      "chik/analytics.chik",
+			source:    "types {\n  A = A[]\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: A }\n    }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 1,
+		},
+		{
+			name:      "stream unknown field ref",
+			path:      "chik/streams.chik",
+			source:    "streams {\n  orders {\n    retention_days: 30\n    fields: { x: Nope }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
+		},
+		{
+			name:      "stream unknown list element",
+			path:      "chik/streams.chik",
+			source:    "streams {\n  orders {\n    retention_days: 30\n    fields: { items: Nope[] }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
+		},
+		{
+			name:      "stream unknown behind double nullable alias",
+			path:      "chik/streams.chik",
+			source:    "types {\n  A = Nope?\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { x: A? }\n  }\n}\n",
+			wantCode:  CodeUnknownType,
+			wantCount: 1,
+		},
+		{
+			name:      "stream direct cyclic alias",
+			path:      "chik/streams.chik",
+			source:    "types {\n  A = B\n  B = A\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { x: A }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 2,
+		},
+		{
+			name:      "stream cyclic nullable alias chain",
+			path:      "chik/streams.chik",
+			source:    "types {\n  A = B?\n  B = A?\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { x: A }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 2,
+		},
+		{
+			name:      "stream direct list alias cycle",
+			path:      "chik/streams.chik",
+			source:    "types {\n  A = A[]\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { items: A }\n  }\n}\n",
+			wantCode:  CodeCyclicType,
+			wantCount: 1,
 		},
 	}
 	for _, tc := range codeCases {
 		t.Run(tc.name, func(t *testing.T) {
 			f := Parse(tc.path, tc.source)
-			if len(f.Diagnostics) == 0 {
-				t.Fatalf("expected %s diagnostic from Parse, got none", tc.wantCode)
+			if len(f.Diagnostics) != tc.wantCount {
+				t.Fatalf("expected %d %s diagnostics from Parse, got %d: %+v", tc.wantCount, tc.wantCode, len(f.Diagnostics), f.Diagnostics)
 			}
 			for _, d := range f.Diagnostics {
 				if d.Code != tc.wantCode {

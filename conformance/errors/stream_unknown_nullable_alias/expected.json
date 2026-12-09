@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0301",
+      "severity": "error",
+      "path": "types.A",
+      "range": {
+        "start": {"line": 2, "column": 7},
+        "end": {"line": 2, "column": 11}
+      }
+    }
+  ]
+}

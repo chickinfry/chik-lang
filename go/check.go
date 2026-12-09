@@ -99,8 +99,13 @@ func (c *checker) types() {
 	graph := map[string][]string{}
 	optionalTypes := map[string]bool{}
 	var outputRefs []*Node
+	seenNodes := map[*Node]bool{}
 	var walk func(node *Node, output bool)
 	walk = func(node *Node, output bool) {
+		if node == nil || seenNodes[node] {
+			return
+		}
+		seenNodes[node] = true
 		output = output || node.Kind == NodeResult
 		if node.Optional && c.currentType != "" {
 			optionalTypes[c.currentType] = true
@@ -283,43 +288,46 @@ const (
 	typeCyclic
 )
 
-// resolveTypedField follows named type alias chains and single-layer nullable
-// wrappers so streams and analytics fields accept scalar aliases, alias-of-alias
-// chains, nullable aliases, and named records while rejecting double-nullable
-// combinations and surfacing unknown or cyclic references accurately.
-func resolveTypedField(node *Node, types map[string]*Node) (*Node, int, typeResolveStatus) {
+// resolveTypedField follows named type alias chains and nullable wrappers to
+// the end so cycles and unknown types are always classified before applying the
+// single-nullable limit on resolved chains.
+func resolveTypedField(node *Node, types map[string]*Node) (*Node, int, typeResolveStatus, map[string]bool) {
 	seen := map[string]bool{}
 	nullable := 0
 	for node != nil {
 		switch node.Kind {
 		case NodeTypeNullable:
 			nullable++
-			if nullable > 1 {
-				return node, nullable, typeResolved
-			}
 			node = innerType(node)
 		case NodeTypeRef:
 			if builtinTypes[node.Name] || isKeywordType(node.Name) {
-				return node, nullable, typeResolved
+				return node, nullable, typeResolved, seen
 			}
 			if seen[node.Name] {
-				return node, nullable, typeCyclic
+				return node, nullable, typeCyclic, seen
 			}
 			seen[node.Name] = true
 			declared := types[node.Name]
 			if declared == nil {
-				return node, nullable, typeUnknown
+				return node, nullable, typeUnknown, seen
 			}
 			node = fullType(declared)
 		default:
-			return node, nullable, typeResolved
+			return node, nullable, typeResolved, seen
 		}
 	}
-	return nil, nullable, typeResolved
+	return nil, nullable, typeResolved, seen
 }
 
 func resolveRecordTypeStatus(node *Node, types map[string]*Node) (*Node, recordResolveStatus) {
+	return resolveRecordTypeStatusWithSeen(node, types, nil)
+}
+
+func resolveRecordTypeStatusWithSeen(node *Node, types map[string]*Node, prior map[string]bool) (*Node, recordResolveStatus) {
 	visited := map[string]bool{}
+	for name := range prior {
+		visited[name] = true
+	}
 	for node != nil && node.Kind == NodeTypeRef {
 		if builtinTypes[node.Name] || isKeywordType(node.Name) {
 			return nil, recordNotRecord
@@ -547,7 +555,7 @@ func checkTypedFieldType(
 			reportNode = inner
 		}
 	}
-	resolved, nullableCount, resolveStatus := resolveTypedField(typ, types)
+	resolved, nullableCount, resolveStatus, seenAliases := resolveTypedField(typ, types)
 	switch resolveStatus {
 	case typeUnknown:
 		if forRender {
@@ -563,32 +571,49 @@ func checkTypedFieldType(
 	if resolved == nil {
 		return
 	}
-	if nullableCount > 1 {
-		report(CodeOutsideBeta, fieldPath, reportNode.Range, "unsupported "+kindLabel+" field type")
-		return
-	}
-	switch resolved.Kind {
-	case NodeTypeList:
+	if resolved.Kind == NodeTypeList {
 		elem := innerType(resolved)
 		if elem == nil {
+			if nullableCount > 1 {
+				report(CodeOutsideBeta, fieldPath, reportNode.Range, "unsupported "+kindLabel+" field type")
+				return
+			}
 			report(CodeOutsideBeta, fieldPath, reportNode.Range, kindLabel+" list fields must declare object items")
 			return
 		}
-		elemRecord, status := resolveRecordTypeStatus(elem, types)
+		elemRecord, status := resolveRecordTypeStatusWithSeen(elem, types, seenAliases)
 		switch status {
 		case recordUnknownType:
 			if forRender {
 				report(CodeUnknownType, fieldPath, reportNode.Range, "unknown type")
 			}
+			return
 		case recordCyclicType:
 			if forRender {
 				report(CodeCyclicType, fieldPath, reportNode.Range, "a named type cannot refer to itself")
 			}
+			return
 		case recordNotRecord:
+			if nullableCount > 1 {
+				report(CodeOutsideBeta, fieldPath, reportNode.Range, "unsupported "+kindLabel+" field type")
+				return
+			}
 			report(CodeOutsideBeta, fieldPath, reportNode.Range, kindLabel+" list fields must declare object items")
+			return
 		default:
+			if nullableCount > 1 {
+				report(CodeOutsideBeta, fieldPath, reportNode.Range, "unsupported "+kindLabel+" field type")
+				return
+			}
 			enterNested(elemRecord, fieldPath+".items", reportNode.Range)
+			return
 		}
+	}
+	if nullableCount > 1 {
+		report(CodeOutsideBeta, fieldPath, reportNode.Range, "unsupported "+kindLabel+" field type")
+		return
+	}
+	switch resolved.Kind {
 	case NodeTypeRecord:
 		enterNested(resolved, fieldPath+".fields", reportNode.Range)
 	case NodeTypeRef:
