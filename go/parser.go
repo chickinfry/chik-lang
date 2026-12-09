@@ -24,7 +24,7 @@ func Parse(path, source string) *File {
 	p := &parser{src: source, tokens: tokens, trivia: trivia, diags: diags}
 	role := filepath.Base(path)
 	// An optional role may retain comments after its last declaration is gone.
-	allowEmpty := (role == "api.chik" || role == "clients.chik" || role == "streams.chik") &&
+	allowEmpty := (role == "api.chik" || role == "clients.chik" || role == "streams.chik" || role == "analytics.chik" || role == "surveys.chik") &&
 		len(tokens) == 1 && tokens[0].Kind == EOF && len(diags) == 0
 	root := p.file(allowEmpty)
 	attachTrivia(root, trivia)
@@ -210,6 +210,8 @@ var blockKinds = map[string]NodeKind{
 	"clients":    NodeClientsBlock,
 	"auth":       NodeAuthBlock,
 	"streams":    NodeStreamsBlock,
+	"analytics":  NodeAnalyticsBlock,
+	"surveys":    NodeSurveysBlock,
 	"extensions": NodeExtensionsBlock,
 }
 
@@ -244,7 +246,13 @@ func (p *parser) block() *Node {
 				node.Children = append(node.Children, p.nestedBlock(sourceName(kind)))
 				continue
 			}
-			node.Children = append(node.Children, p.entries(sourceName(kind))...)
+			entries := p.entries(sourceName(kind))
+			if len(entries) == 0 {
+				p.fail(CodeExpectedName, sourceName(kind), "expected a setting")
+				p.next()
+				continue
+			}
+			node.Children = append(node.Children, entries...)
 		}
 	case NodeRoutesBlock:
 		for p.at().Kind == Ident {
@@ -256,8 +264,24 @@ func (p *parser) block() *Node {
 			node.Children = append(node.Children, p.typeDecl(sourceName(kind)))
 		}
 	case NodeStreamsBlock:
-		for p.at().Kind == Ident {
-			node.Children = append(node.Children, p.typedSection(NodeStream, sourceName(kind)))
+		for p.at().Kind != EOF && !p.atPunct("}") {
+			if p.at().Kind == Ident {
+				node.Children = append(node.Children, p.typedSection(NodeStream, sourceName(kind)))
+				continue
+			}
+			p.fail(CodeExpectedName, sourceName(kind), "expected a stream name")
+			p.next()
+		}
+	case NodeAnalyticsBlock:
+		node.Children = p.analyticsSections()
+	case NodeSurveysBlock:
+		for p.at().Kind != EOF && !p.atPunct("}") {
+			if p.at().Kind == Ident {
+				node.Children = append(node.Children, p.surveySection(sourceName(kind)))
+				continue
+			}
+			p.fail(CodeExpectedName, sourceName(kind), "expected a survey name")
+			p.next()
 		}
 	case NodeExtensionsBlock:
 		// extensions.chik is retired: the control-plane selection is a
@@ -726,6 +750,10 @@ func sourceName(kind NodeKind) string {
 		return "auth"
 	case NodeStreamsBlock:
 		return "streams"
+	case NodeAnalyticsBlock:
+		return "analytics"
+	case NodeSurveysBlock:
+		return "surveys"
 	case NodeExtensionsBlock:
 		return "extensions"
 	}
@@ -817,6 +845,100 @@ func (p *parser) typedSection(kind NodeKind, parentPath string) *Node {
 			} else {
 				entry.Children = p.value(entryPath)
 			}
+			entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
+			p.endEntry(entryPath)
+			node.Children = append(node.Children, entry)
+			continue
+		}
+		p.fail(CodeExpectedName, path, "expected a setting")
+		p.next()
+	}
+	end := p.at()
+	p.expect("}", path)
+	node.Range = nodeRange(start, end)
+	return node
+}
+
+// analyticsSections parses `collection { ... }` and `events { <name> { ... } }`
+// inside an analytics block, always consuming at least one token per iteration.
+func (p *parser) analyticsSections() []*Node {
+	var nodes []*Node
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
+			start := p.next()
+			p.next()
+			switch start.Text {
+			case "events":
+				section := &Node{Kind: NodeEntry, Name: "events", Path: "events", NameRange: nodeRange(start, start)}
+				for p.at().Kind != EOF && !p.atPunct("}") {
+					if p.at().Kind == Ident {
+						section.Children = append(section.Children, p.typedSection(NodeAnalyticsEvent, "events"))
+						continue
+					}
+					p.fail(CodeExpectedName, "events", "expected an event name")
+					p.next()
+				}
+				end := p.at()
+				p.expect("}", "events")
+				section.Range = nodeRange(start, end)
+				nodes = append(nodes, section)
+			case "collection":
+				section := &Node{Kind: NodeEntry, Name: "collection", Path: "collection", NameRange: nodeRange(start, start)}
+				for p.at().Kind != EOF && !p.atPunct("}") {
+					if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+						entryStart := p.next()
+						p.next()
+						entryPath := "collection." + entryStart.Text
+						entry := &Node{Kind: NodeEntry, Name: entryStart.Text, Path: entryPath, NameRange: nodeRange(entryStart, entryStart)}
+						entry.Children = p.value(entryPath)
+						entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
+						p.endEntry(entryPath)
+						section.Children = append(section.Children, entry)
+						continue
+					}
+					p.fail(CodeExpectedName, "collection", "expected a setting")
+					p.next()
+				}
+				end := p.at()
+				p.expect("}", "collection")
+				section.Range = nodeRange(start, end)
+				nodes = append(nodes, section)
+			default:
+				p.fail(CodeExpectedName, "analytics", "expected collection or events")
+				depth := 1
+				for p.at().Kind != EOF && depth > 0 {
+					if p.atPunct("{") {
+						depth++
+					} else if p.atPunct("}") {
+						depth--
+					}
+					p.next()
+				}
+			}
+			continue
+		}
+		p.fail(CodeExpectedName, "analytics", "expected a collection or events block")
+		p.next()
+	}
+	return nodes
+}
+
+// surveySection parses `name { key: value ... }` inside a surveys block, always
+// consuming at least one token per iteration.
+func (p *parser) surveySection(parentPath string) *Node {
+	start := p.next()
+	path := parentPath + "." + start.Text
+	node := &Node{Kind: NodeSurvey, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
+	if !p.expect("{", path) {
+		return node
+	}
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+			entryStart := p.next()
+			p.next()
+			entryPath := path + "." + entryStart.Text
+			entry := &Node{Kind: NodeEntry, Name: entryStart.Text, Path: entryPath, NameRange: nodeRange(entryStart, entryStart)}
+			entry.Children = p.value(entryPath)
 			entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
 			p.endEntry(entryPath)
 			node.Children = append(node.Children, entry)

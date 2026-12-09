@@ -157,6 +157,8 @@ func TestOpenOptionalRoleWithoutDeclarations(t *testing.T) {
 		{name: "empty API", file: "api.chik"},
 		{name: "blank clients", file: "clients.chik", source: " \t\r\n"},
 		{name: "stream notes", file: "streams.chik", source: "// Stream notes\n"},
+		{name: "analytics notes", file: "analytics.chik", source: "// Analytics notes\n"},
+		{name: "survey notes", file: "surveys.chik", source: "// Survey notes\n"},
 		{name: "required project", file: "project.chik", source: "// Project notes\n", want: []string{"CHK0105"}},
 		{name: "unclosed comment", file: "clients.chik", source: "/* Client notes", want: []string{"CHK0004", "CHK0105"}},
 	} {

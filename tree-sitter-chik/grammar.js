@@ -20,6 +20,8 @@ module.exports = grammar({
       $.services_block,
       $.routes_block,
       $.streams_block,
+      $.analytics_block,
+      $.surveys_block,
       $.config_block,
     ),
 
@@ -242,6 +244,48 @@ module.exports = grammar({
       field("type", choice($.record, $.identifier)),
       optional($._separator),
     )),
+
+    analytics_block: $ => seq(
+      "analytics",
+      "{",
+      repeat(choice($.analytics_collection, $.analytics_events)),
+      "}",
+    ),
+
+    analytics_collection: $ => seq(
+      "collection",
+      "{",
+      repeat($.config_entry),
+      "}",
+    ),
+
+    analytics_events: $ => seq(
+      "events",
+      "{",
+      repeat($.analytics_event),
+      "}",
+    ),
+
+    analytics_event: $ => seq(
+      field("name", $.identifier),
+      "{",
+      repeat($._stream_item),
+      "}",
+    ),
+
+    surveys_block: $ => seq(
+      "surveys",
+      "{",
+      repeat($.survey),
+      "}",
+    ),
+
+    survey: $ => seq(
+      field("name", $.identifier),
+      "{",
+      repeat($.config_entry),
+      "}",
+    ),
 
     // project.chik, schema.chik, auth.chik and clients.chik share one shape:
     // named sections holding key/value entries. Which keys each role allows

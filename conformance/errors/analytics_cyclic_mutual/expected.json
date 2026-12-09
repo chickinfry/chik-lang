@@ -1,0 +1,22 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0302",
+      "severity": "error",
+      "path": "types.A",
+      "range": {
+        "start": {"line": 2, "column": 12},
+        "end": {"line": 2, "column": 13}
+      }
+    },
+    {
+      "code": "CHK0302",
+      "severity": "error",
+      "path": "types.B",
+      "range": {
+        "start": {"line": 3, "column": 12},
+        "end": {"line": 3, "column": 13}
+      }
+    }
+  ]
+}

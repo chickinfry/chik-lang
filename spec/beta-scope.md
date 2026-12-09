@@ -229,6 +229,52 @@ host envelope names (`event_id`, `timestamp`, `event_date`, `organization_id`,
 `project_id`, `environment_id`, `release_id`). Named record types declared in a
 `types` block in the same file may be referenced inside `fields`.
 
+## analytics.chik
+
+```text
+analytics {
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+      }
+    }
+  }
+}
+```
+
+Each named event inside `events` declares `from` (a non-empty list of source
+names) and optional `fields` supporting `id`, `string`, `timestamp`, `json`,
+nested records, and lists, with `?` (nullable) and `optional` (default values
+and `one_of` groups are not allowed). An optional `collection` section sets
+`events` (`true` or `false`, default `false`) and `consent` (`"required"` or
+`"granted"`, default `"required"`), and `collection` and `events` may appear in
+either order (at most once each). Named record types declared in a `types` block
+in the same file may be referenced inside `fields`.
+
+## surveys.chik
+
+```text
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+}
+```
+
+Each named survey declares `type` (`"score"`, `"choice"`, or `"text"`),
+`question`, `show_after`, and optional `labels` (two strings for `"score"`),
+`choices` (for `"choice"`), `share` (`0` to `100`), `once` (`true` or `false`),
+and `stop_after` (`>= 1`).
+
 ## auth.chik
 
 ```text

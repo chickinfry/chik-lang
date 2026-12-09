@@ -2,6 +2,7 @@ package lsp
 
 import (
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,8 +82,14 @@ func newSemanticDocument(doc *document) *semanticDocument {
 				parsed.declare(node, at, token)
 			}
 		} else if node.Kind == chiklang.NodeTypeRef &&
-			(strings.HasPrefix(node.Path, "types.") || strings.HasPrefix(node.Path, "services.") || strings.HasPrefix(node.Path, "streams.")) {
+			(strings.HasPrefix(node.Path, "types.") || strings.HasPrefix(node.Path, "services.") || strings.HasPrefix(node.Path, "streams.") || strings.HasPrefix(node.Path, "events.")) {
 			parsed.uses[node.Range.Start] = semanticName{kind: chiklang.NodeTypeRef, name: node.Name}
+		}
+		if node.Kind == chiklang.NodeEntry && strings.HasPrefix(node.Path, "surveys.") && node.Name == "show_after" && len(node.Children) == 1 {
+			value := node.Children[0]
+			if len(value.Tokens) == 1 && value.Tokens[0].Kind == chiklang.String && value.Tokens[0].Text != "" {
+				parsed.uses[value.Range.Start] = semanticName{kind: chiklang.NodeAnalyticsEvent, name: value.Tokens[0].Text}
+			}
 		}
 		if node.Kind == chiklang.NodeEntry && strings.HasPrefix(node.Path, "database.tables.") {
 			parsed.schemaUses(node, strings.Split(node.Path, "."))
@@ -184,7 +191,7 @@ func (d *semanticDocument) declare(node *chiklang.Node, at chiklang.Pos, token c
 			name.table = parts[2]
 		}
 	}
-	if name.kind == chiklang.NodeTypeRef || name.kind == chiklang.NodeTable || name.kind == chiklang.NodeColumn {
+	if name.kind == chiklang.NodeTypeRef || name.kind == chiklang.NodeTable || name.kind == chiklang.NodeColumn || name.kind == chiklang.NodeAnalyticsEvent {
 		d.targets[name] = append(d.targets[name], location)
 	}
 }
@@ -233,6 +240,83 @@ func (d *semanticDocument) resolve(position Position) []Location {
 	return left
 }
 
+func sameChikDir(a, b string) bool {
+	pathA, okA := localFilePath(a)
+	pathB, okB := localFilePath(b)
+	return okA && okB && filepath.Dir(pathA) == filepath.Dir(pathB)
+}
+
+func resolveAnalyticsEventAcross(docs []*semanticDocument, use semanticName) (Location, bool) {
+	if use.kind != chiklang.NodeAnalyticsEvent {
+		return Location{}, false
+	}
+	var matches []Location
+	for _, other := range docs {
+		matches = append(matches, other.targets[use]...)
+	}
+	if len(matches) != 1 {
+		return Location{}, false
+	}
+	return matches[0], true
+}
+
+func (s *server) sameDirDocs(doc *semanticDocument) []*semanticDocument {
+	seen := map[string]*semanticDocument{documentKey(doc.doc.uri): doc}
+	for key, openDoc := range s.documents {
+		if !sameChikDir(doc.doc.uri, openDoc.uri) {
+			continue
+		}
+		if _, ok := seen[key]; !ok {
+			seen[key] = newSemanticDocument(openDoc)
+		}
+	}
+	if docPath, ok := localFilePath(doc.doc.uri); ok {
+		dir := filepath.Dir(docPath)
+		for _, sibling := range []string{"analytics.chik", "surveys.chik"} {
+			siblingURI := fileURI(filepath.Join(dir, sibling))
+			key := documentKey(siblingURI)
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			if loaded, err := s.semanticDocument(siblingURI); err == nil && loaded != nil {
+				seen[key] = loaded
+			}
+		}
+	}
+	ordered := make([]*semanticDocument, 0, len(seen))
+	for _, key := range slices.Sorted(maps.Keys(seen)) {
+		ordered = append(ordered, seen[key])
+	}
+	return ordered
+}
+
+func (s *server) resolveInWorkspace(doc *semanticDocument, position Position) []Location {
+	if doc == nil {
+		return nil
+	}
+	if locs := doc.resolve(position); len(locs) != 0 {
+		return locs
+	}
+	offset := doc.doc.offset(position)
+	docs := s.sameDirDocs(doc)
+	for _, token := range doc.file.Tokens {
+		if token.Start > offset {
+			break
+		}
+		if token.End < offset {
+			continue
+		}
+		use, ok := doc.uses[chiklang.Pos{Line: token.Line, Column: token.Column}]
+		if !ok {
+			continue
+		}
+		if target, ok := resolveAnalyticsEventAcross(docs, use); ok {
+			return []Location{target}
+		}
+	}
+	return nil
+}
+
 func (s *server) references(out io.Writer, message *Message) error {
 	var params struct {
 		documentPosition
@@ -247,17 +331,25 @@ func (s *server) references(out io.Writer, message *Message) error {
 	if err != nil {
 		return s.replyError(out, message.ID, -32603, err.Error())
 	}
-	targets := doc.resolve(params.Position)
+	targets := s.resolveInWorkspace(doc, params.Position)
 	found := []Location{}
 	if len(targets) == 1 {
-		for _, token := range doc.file.Tokens {
-			target, ok := doc.resolveToken(token)
-			if !ok || target != targets[0] {
-				continue
-			}
-			location := doc.location(token)
-			if params.Context.IncludeDeclaration || location != target {
-				found = append(found, location)
+		docs := s.sameDirDocs(doc)
+		for _, candidate := range docs {
+			for _, token := range candidate.file.Tokens {
+				target, ok := candidate.resolveToken(token)
+				if !ok {
+					if use, hasUse := candidate.uses[chiklang.Pos{Line: token.Line, Column: token.Column}]; hasUse {
+						target, ok = resolveAnalyticsEventAcross(docs, use)
+					}
+				}
+				if !ok || target != targets[0] {
+					continue
+				}
+				location := candidate.location(token)
+				if params.Context.IncludeDeclaration || location != target {
+					found = append(found, location)
+				}
 			}
 		}
 	}

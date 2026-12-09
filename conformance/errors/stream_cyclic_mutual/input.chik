@@ -1,0 +1,11 @@
+types {
+  A = { b: B }
+  B = { a: A }
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { root: A }
+  }
+}

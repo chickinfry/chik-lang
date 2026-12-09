@@ -26,6 +26,85 @@
     }
   },
   {
+    "type": "analytics_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "analytics_collection",
+          "named": true
+        },
+        {
+          "type": "analytics_events",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "analytics_collection",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "analytics_event",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        },
+        {
+          "type": "stream_fields",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "analytics_events",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "analytics_event",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "block_role",
     "named": true,
     "fields": {}
@@ -766,6 +845,10 @@
       "required": false,
       "types": [
         {
+          "type": "analytics_block",
+          "named": true
+        },
+        {
           "type": "config_block",
           "named": true
         },
@@ -779,6 +862,10 @@
         },
         {
           "type": "streams_block",
+          "named": true
+        },
+        {
+          "type": "surveys_block",
           "named": true
         },
         {
@@ -848,6 +935,47 @@
       "types": [
         {
           "type": "stream",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "survey",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "surveys_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "survey",
           "named": true
         }
       ]
@@ -1087,6 +1215,10 @@
     "named": false
   },
   {
+    "type": "analytics",
+    "named": false
+  },
+  {
     "type": "at",
     "named": false
   },
@@ -1104,7 +1236,15 @@
     "named": false
   },
   {
+    "type": "collection",
+    "named": false
+  },
+  {
     "type": "database",
+    "named": false
+  },
+  {
+    "type": "events",
     "named": false
   },
   {
@@ -1186,10 +1326,14 @@
   },
   {
     "type": "string",
-    "named": true
+    "named": false
   },
   {
     "type": "string",
+    "named": true
+  },
+  {
+    "type": "surveys",
     "named": false
   },
   {

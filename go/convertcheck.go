@@ -31,6 +31,10 @@ func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 		context = apiDocument
 	case "streams":
 		context = streamsDocument
+	case "analytics":
+		context = analyticsDocument
+	case "surveys":
+		context = surveysDocument
 	}
 	c := convertCheck{source: source, role: role}
 	if role == "project" {
@@ -94,6 +98,14 @@ const (
 	streamsEntry
 	streamsFieldNames
 	streamsField
+	analyticsDocument
+	analyticsEvents
+	analyticsEventEntry
+	analyticsFieldNames
+	analyticsField
+	surveysDocument
+	surveysNames
+	surveysEntry
 )
 
 // child identifies maps of customer names separately from their declarations.
@@ -115,6 +127,28 @@ func (context apiMapping) child(name string) apiMapping {
 		if name == "fields" || name == "items" {
 			return streamsFieldNames
 		}
+	case analyticsDocument:
+		if name == "events" {
+			return analyticsEvents
+		}
+	case analyticsEvents:
+		return analyticsEventEntry
+	case analyticsEventEntry:
+		if name == "fields" {
+			return analyticsFieldNames
+		}
+	case analyticsFieldNames:
+		return analyticsField
+	case analyticsField:
+		if name == "fields" || name == "items" {
+			return analyticsFieldNames
+		}
+	case surveysDocument:
+		if name == "surveys" {
+			return surveysNames
+		}
+	case surveysNames:
+		return surveysEntry
 	case apiDocument:
 		if name == "services" {
 			return apiServiceNames
@@ -242,6 +276,24 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 	return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1][:end])}
 }
 
+var (
+	streamYAMLFieldTypes = map[string]bool{
+		"id":        true,
+		"string":    true,
+		"timestamp": true,
+		"object":    true,
+		"list":      true,
+	}
+	analyticsYAMLFieldTypes = map[string]bool{
+		"id":        true,
+		"string":    true,
+		"timestamp": true,
+		"json":      true,
+		"object":    true,
+		"list":      true,
+	}
+)
+
 // walk rejects aliases in any role and unsupported settings in API declarations.
 func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	if node == nil {
@@ -249,6 +301,10 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	}
 	if context == streamsField && node.Kind != yaml.MappingNode {
 		c.refuse(path, "stream field must be a mapping")
+		return
+	}
+	if context == analyticsField && node.Kind != yaml.MappingNode {
+		c.refuse(path, "analytics event field must be a mapping")
 		return
 	}
 	switch node.Kind {
@@ -260,7 +316,13 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		if declaration {
 			c.checkRepeatedClauses(node, path)
 		}
-		if context == streamsFieldNames {
+		if context == streamsFieldNames || context == analyticsFieldNames {
+			next := streamsField
+			kindLabel := "stream"
+			if context == analyticsFieldNames {
+				next = analyticsField
+				kindLabel = "analytics event"
+			}
 			seen := map[string]bool{}
 			for _, entry := range pairs(node) {
 				child := path + "." + entry.name
@@ -271,12 +333,20 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 					c.refuseKey(child, fmt.Sprintf("field %q is declared twice", entry.name), entry.key)
 				}
 				seen[entry.name] = true
-				c.walk(entry.node, child, streamsField)
+				if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+					c.refuseKey(child, kindLabel+" field must be a mapping", entry.key)
+					continue
+				}
+				c.walk(entry.node, child, next)
 			}
 			return
 		}
 		if context == streamsField {
-			c.checkStreamsField(node, path)
+			c.checkTypedField(node, path, "stream", streamsFieldNames, streamYAMLFieldTypes)
+			return
+		}
+		if context == analyticsField {
+			c.checkTypedField(node, path, "analytics event", analyticsFieldNames, analyticsYAMLFieldTypes)
 			return
 		}
 		for _, entry := range pairs(node) {
@@ -318,9 +388,16 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	}
 }
 
-// checkStreamsField validates one YAML stream field mapping strictly so
-// conversion never drops keys, coerces wrong scalar tags, or invents a type.
-func (c *convertCheck) checkStreamsField(node *yaml.Node, path string) {
+// checkTypedField validates one YAML stream or analytics event field mapping
+// strictly so conversion never drops keys, coerces wrong scalar tags, or
+// invents a type.
+func (c *convertCheck) checkTypedField(
+	node *yaml.Node,
+	path string,
+	kindLabel string,
+	namesContext apiMapping,
+	allowedTypes map[string]bool,
+) {
 	seen := map[string]bool{}
 	var typeName string
 	var typeNode, fieldsNode, itemsNode *yaml.Node
@@ -335,17 +412,16 @@ func (c *convertCheck) checkStreamsField(node *yaml.Node, path string) {
 		case "type":
 			typeNode = entry.node
 			if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!str" {
-				c.refuseKey(child, "stream field type must be a string", entry.key)
+				c.refuseKey(child, kindLabel+" field type must be a string", entry.key)
 				continue
 			}
-			switch entry.node.Value {
-			case "id", "string", "timestamp", "object", "list":
+			if allowedTypes[entry.node.Value] {
 				typeName = entry.node.Value
-			default:
-				c.refuseKey(child, fmt.Sprintf("unsupported stream field type %q", entry.node.Value), entry.key)
+			} else {
+				c.refuseKey(child, fmt.Sprintf("unsupported %s field type %q", kindLabel, entry.node.Value), entry.key)
 			}
 		case "optional", "nullable":
-			if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!bool" {
+			if _, ok := yamlBool(entry.node); !ok {
 				c.refuseKey(child, entry.name+" must be true or false", entry.key)
 			}
 		case "fields":
@@ -353,15 +429,15 @@ func (c *convertCheck) checkStreamsField(node *yaml.Node, path string) {
 		case "items":
 			itemsNode = entry.node
 		case "one_of":
-			c.refuseKey(child, "one_of is not allowed on stream fields", entry.key)
+			c.refuseKey(child, "one_of is not allowed on "+kindLabel+" fields", entry.key)
 		case "default":
-			c.refuseKey(child, "default is not allowed on stream fields", entry.key)
+			c.refuseKey(child, "default is not allowed on "+kindLabel+" fields", entry.key)
 		default:
-			c.refuseKey(child, fmt.Sprintf("unknown stream field key %q", entry.name), entry.key)
+			c.refuseKey(child, fmt.Sprintf("unknown %s field key %q", kindLabel, entry.name), entry.key)
 		}
 	}
 	if typeNode == nil {
-		c.refuse(path, "stream field requires type")
+		c.refuse(path, kindLabel+" field requires type")
 		return
 	}
 	if typeName == "" {
@@ -375,7 +451,7 @@ func (c *convertCheck) checkStreamsField(node *yaml.Node, path string) {
 		if fieldsNode == nil || fieldsNode.Kind != yaml.MappingNode || len(fieldsNode.Content) == 0 {
 			c.refuse(path+".fields", "object field requires a non-empty fields mapping")
 		} else {
-			c.walk(fieldsNode, path+".fields", streamsFieldNames)
+			c.walk(fieldsNode, path+".fields", namesContext)
 		}
 	case "list":
 		if fieldsNode != nil {
@@ -384,7 +460,7 @@ func (c *convertCheck) checkStreamsField(node *yaml.Node, path string) {
 		if itemsNode == nil || itemsNode.Kind != yaml.MappingNode || len(itemsNode.Content) == 0 {
 			c.refuse(path+".items", "list field requires a non-empty items mapping")
 		} else {
-			c.walk(itemsNode, path+".items", streamsFieldNames)
+			c.walk(itemsNode, path+".items", namesContext)
 		}
 	default:
 		if fieldsNode != nil {
@@ -532,7 +608,7 @@ func (c *convertCheck) checkKey(name, path string, value, owner *yaml.Node, cont
 		if !staticLiteral(value) {
 			c.refuse(path, "a default must be a string, null, a list, or a record of those with distinct field names")
 		}
-		if optional := fields(owner)["optional"]; optional == nil || optional.Tag != "!!bool" || optional.Value != "true" {
+		if opt, ok := yamlBool(fields(owner)["optional"]); !ok || !opt {
 			c.refuse(path, "default requires optional: true")
 		}
 	case "optional":

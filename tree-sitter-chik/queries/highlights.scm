@@ -29,6 +29,8 @@
   "auth"
   "clients"
   "streams"
+  "analytics"
+  "surveys"
   "map"
   "Page"
 ] @keyword
@@ -46,6 +48,10 @@
 (variant name: (identifier) @constant)
 (service name: (identifier) @type)
 (stream name: (identifier) @type)
+(analytics_collection "collection" @property)
+(analytics_events "events" @property)
+(analytics_event name: (identifier) @type)
+(survey name: (identifier) @type)
 (stream_fields "fields" @property)
 
 (operation name: (identifier) @function)

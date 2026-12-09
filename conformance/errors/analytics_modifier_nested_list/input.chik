@@ -1,0 +1,8 @@
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { grid: { a: string }[][] }
+    }
+  }
+}
