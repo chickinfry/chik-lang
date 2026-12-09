@@ -318,8 +318,10 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 		if context == streamsFieldNames || context == analyticsFieldNames {
 			next := streamsField
+			kindLabel := "stream"
 			if context == analyticsFieldNames {
 				next = analyticsField
+				kindLabel = "analytics event"
 			}
 			seen := map[string]bool{}
 			for _, entry := range pairs(node) {
@@ -331,6 +333,10 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 					c.refuseKey(child, fmt.Sprintf("field %q is declared twice", entry.name), entry.key)
 				}
 				seen[entry.name] = true
+				if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+					c.refuseKey(child, kindLabel+" field must be a mapping", entry.key)
+					continue
+				}
 				c.walk(entry.node, child, next)
 			}
 			return

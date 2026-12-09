@@ -54,11 +54,12 @@ func (c *checker) capabilities() {
 }
 
 type checker struct {
-	file        *File
-	declared    map[string]bool
-	position    map[string]Token
-	diags       []Diagnostic
-	currentType string
+	file          *File
+	declared      map[string]bool
+	declaredOrder []string
+	position      map[string]Token
+	diags         []Diagnostic
+	currentType   string
 }
 
 // collect records every named type so a reference can be resolved later.
@@ -68,6 +69,9 @@ func (c *checker) collect() {
 			continue
 		}
 		for _, decl := range block.Children {
+			if !c.declared[decl.Name] {
+				c.declaredOrder = append(c.declaredOrder, decl.Name)
+			}
 			c.declared[decl.Name] = true
 			if token := firstToken(decl); token != nil {
 				c.position[decl.Name] = *token
@@ -158,7 +162,10 @@ func (c *checker) types() {
 		}
 	}
 	c.currentType = ""
-	for name := range graph {
+	for _, name := range c.declaredOrder {
+		if len(graph[name]) == 0 {
+			continue
+		}
 		if reachable(graph, name, func(next string) bool { return next == name }, map[string]bool{}) {
 			c.report(CodeCyclicType, "types."+name, nil, "a named type cannot refer to itself")
 		}
@@ -424,7 +431,8 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 				continue
 			}
 			totalFields := 0
-			checkStreamRecordFields(file, types, record, fieldsEntry.Path, 1, true, &totalFields, forRender, &diags)
+			visiting := map[*Node]bool{record: true}
+			checkStreamRecordFields(file, types, record, fieldsEntry.Path, 1, true, &totalFields, visiting, forRender, &diags)
 		}
 	}
 	return diags
@@ -447,7 +455,7 @@ var (
 // checkTypedFieldType enforces the shared typed-field modifier and type contract
 // for streams and analytics events: at most one trailing `?` (via innerType),
 // object-only lists, allowed scalar built-ins (no keyword types like Page/map/union),
-// and named record references.
+// named record references, and cycle protection via the active visiting set.
 func checkTypedFieldType(
 	file *File,
 	types map[string]*Node,
@@ -455,6 +463,7 @@ func checkTypedFieldType(
 	fieldPath string,
 	kindLabel string,
 	allowedScalars map[string]bool,
+	visiting map[*Node]bool,
 	checkNested func(record *Node, nestedPath string),
 	forRender bool,
 	diags *[]Diagnostic,
@@ -471,6 +480,17 @@ func checkTypedFieldType(
 			Range:    at,
 			Message:  message,
 		})
+	}
+	enterNested := func(target *Node, nestedPath string, at Range) {
+		if visiting[target] {
+			if forRender {
+				report(CodeCyclicType, fieldPath, at, "a named type cannot refer to itself")
+			}
+			return
+		}
+		visiting[target] = true
+		defer delete(visiting, target)
+		checkNested(target, nestedPath)
 	}
 	if typ.Kind == NodeTypeNullable {
 		typ = innerType(typ)
@@ -494,10 +514,10 @@ func checkTypedFieldType(
 		case recordNotRecord:
 			report(CodeOutsideBeta, fieldPath, typ.Range, kindLabel+" list fields must declare object items")
 		default:
-			checkNested(elemRecord, fieldPath+".items")
+			enterNested(elemRecord, fieldPath+".items", typ.Range)
 		}
 	case NodeTypeRecord:
-		checkNested(typ, fieldPath+".fields")
+		enterNested(typ, fieldPath+".fields", typ.Range)
 	case NodeTypeRef:
 		if allowedScalars[typ.Name] {
 			return
@@ -505,7 +525,7 @@ func checkTypedFieldType(
 		resolved, status := resolveRecordTypeStatus(typ, types)
 		switch status {
 		case recordResolved:
-			checkNested(resolved, fieldPath+".fields")
+			enterNested(resolved, fieldPath+".fields", typ.Range)
 		case recordUnknownType, recordCyclicType:
 			if forRender {
 				report(CodeOutsideBeta, fieldPath, typ.Range, fmt.Sprintf("unsupported %s field type %q", kindLabel, typ.Name))
@@ -518,7 +538,7 @@ func checkTypedFieldType(
 	}
 }
 
-func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, path string, depth int, topLevel bool, total *int, forRender bool, diags *[]Diagnostic) {
+func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, path string, depth int, topLevel bool, total *int, visiting map[*Node]bool, forRender bool, diags *[]Diagnostic) {
 	report := func(code, diagPath string, at Range, message string) {
 		*diags = append(*diags, Diagnostic{
 			Code:     code,
@@ -565,8 +585,9 @@ func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, p
 			fieldPath,
 			"stream",
 			streamScalarTypes,
+			visiting,
 			func(nested *Node, nestedPath string) {
-				checkStreamRecordFields(file, types, nested, nestedPath, depth+1, false, total, forRender, diags)
+				checkStreamRecordFields(file, types, nested, nestedPath, depth+1, false, total, visiting, forRender, diags)
 			},
 			forRender,
 			diags,
@@ -680,7 +701,8 @@ func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagno
 								report(CodeInvalidModifier, entry.Path, entry.Range, "fields must be a non-empty record type")
 								continue
 							}
-							checkAnalyticsRecordFields(file, types, record, entry.Path, forRender, &diags)
+							visiting := map[*Node]bool{record: true}
+							checkAnalyticsRecordFields(file, types, record, entry.Path, 1, visiting, forRender, &diags)
 						default:
 							report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown analytics event setting "+entry.Name)
 						}
@@ -697,7 +719,7 @@ func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagno
 	return diags
 }
 
-func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node, path string, forRender bool, diags *[]Diagnostic) {
+func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node, path string, depth int, visiting map[*Node]bool, forRender bool, diags *[]Diagnostic) {
 	report := func(code, diagPath string, at Range, message string) {
 		*diags = append(*diags, Diagnostic{
 			Code:     code,
@@ -707,6 +729,10 @@ func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node
 			Range:    at,
 			Message:  message,
 		})
+	}
+	if depth > maxStreamFieldDepth {
+		report(CodeOutsideBeta, path, record.Range, fmt.Sprintf("nesting depth exceeds %d", maxStreamFieldDepth))
+		return
 	}
 	if len(record.Children) == 0 {
 		report(CodeEmptyRecord, path, record.Range, "must declare at least one field")
@@ -732,8 +758,9 @@ func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node
 			fieldPath,
 			"analytics event",
 			analyticsScalarTypes,
+			visiting,
 			func(nested *Node, nestedPath string) {
-				checkAnalyticsRecordFields(file, types, nested, nestedPath, forRender, diags)
+				checkAnalyticsRecordFields(file, types, nested, nestedPath, depth+1, visiting, forRender, diags)
 			},
 			forRender,
 			diags,

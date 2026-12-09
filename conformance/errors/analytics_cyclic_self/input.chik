@@ -1,0 +1,12 @@
+types {
+  Node = { next: Node? }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: Node }
+    }
+  }
+}

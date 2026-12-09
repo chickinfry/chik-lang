@@ -1,0 +1,12 @@
+types {
+  Node = { items: Node[] }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: Node }
+    }
+  }
+}

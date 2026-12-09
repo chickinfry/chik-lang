@@ -1,0 +1,13 @@
+types {
+  A = { b: B }
+  B = { a: A }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: A }
+    }
+  }
+}

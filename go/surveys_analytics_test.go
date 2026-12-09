@@ -848,3 +848,225 @@ analytics {
 		t.Fatalf("valid analytics YAML round-trip rejected by Convert: %+v\n%s", diags, yml)
 	}
 }
+
+func TestTypedFieldRecordCyclesAndSiblingReuse(t *testing.T) {
+	cycleCases := []struct {
+		name      string
+		path      string
+		source    string
+		wantCount int
+	}{
+		{
+			name: "analytics self cycle",
+			path: "chik/analytics.chik",
+			source: `types {
+  Node = { next: Node? }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: Node }
+    }
+  }
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "analytics top-level fields self cycle",
+			path: "chik/analytics.chik",
+			source: `types {
+  Node = { next: Node? }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: Node
+    }
+  }
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "analytics list cycle",
+			path: "chik/analytics.chik",
+			source: `types {
+  Node = { items: Node[] }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: Node }
+    }
+  }
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "analytics mutual cycle",
+			path: "chik/analytics.chik",
+			source: `types {
+  A = { b: B }
+  B = { a: A }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: A }
+    }
+  }
+}
+`,
+			wantCount: 2,
+		},
+		{
+			name: "analytics inline-wrapped self cycle",
+			path: "chik/analytics.chik",
+			source: `types {
+  Node = { wrap: { next: Node? } }
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { root: Node }
+    }
+  }
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "stream self cycle",
+			path: "chik/streams.chik",
+			source: `types {
+  Node = { next: Node? }
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { root: Node }
+  }
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "stream list cycle",
+			path: "chik/streams.chik",
+			source: `types {
+  Node = { items: Node[] }
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { root: Node }
+  }
+}
+`,
+			wantCount: 1,
+		},
+		{
+			name: "stream mutual cycle",
+			path: "chik/streams.chik",
+			source: `types {
+  A = { b: B }
+  B = { a: A }
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { root: A }
+  }
+}
+`,
+			wantCount: 2,
+		},
+	}
+
+	for _, tc := range cycleCases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse(tc.path, tc.source)
+			if len(file.Diagnostics) != tc.wantCount {
+				t.Fatalf("got %d diagnostics, want %d: %+v", len(file.Diagnostics), tc.wantCount, file.Diagnostics)
+			}
+			for _, d := range file.Diagnostics {
+				if d.Code != CodeCyclicType {
+					t.Fatalf("expected only %s diagnostics, got %+v", CodeCyclicType, file.Diagnostics)
+				}
+			}
+			if _, err := ToYAML(file); err == nil {
+				t.Fatalf("ToYAML accepted cyclic record for %s", tc.name)
+			}
+		})
+	}
+
+	// Sibling fields reusing the same non-cyclic record type must both validate cleanly.
+	siblingValid := `types {
+  Leaf = {
+    code: string,
+    extra: json? optional,
+  }
+}
+
+analytics {
+  events {
+    compared {
+      from: ["web"]
+      fields: {
+        left: Leaf,
+        right: Leaf?,
+        history: Leaf[],
+      }
+    }
+  }
+}
+`
+	siblingFile := Parse("chik/analytics.chik", siblingValid)
+	if len(siblingFile.Diagnostics) != 0 {
+		t.Fatalf("valid sibling record reuse rejected: %+v", siblingFile.Diagnostics)
+	}
+	if _, err := ToYAML(siblingFile); err != nil {
+		t.Fatalf("ToYAML rejected valid sibling record reuse: %v", err)
+	}
+
+	// Non-cyclic nesting past maxStreamFieldDepth is bounded for analytics as well.
+	deepNesting := `analytics {
+  events {
+    deep {
+      from: ["web"]
+      fields: {
+        a: { b: { c: { d: { e: { f: { g: { h: { i: string } } } } } } } }
+      }
+    }
+  }
+}
+`
+	deepFile := Parse("chik/analytics.chik", deepNesting)
+	if len(deepFile.Diagnostics) == 0 || deepFile.Diagnostics[0].Code != CodeOutsideBeta {
+		t.Fatalf("expected %s for excessive analytics nesting depth, got %+v", CodeOutsideBeta, deepFile.Diagnostics)
+	}
+	if _, err := ToYAML(deepFile); err == nil {
+		t.Fatalf("ToYAML accepted excessive analytics nesting depth")
+	}
+
+	// Non-mapping analytics field in Convert must point at the field key span.
+	_, nonMapDiags := Convert("analytics", []byte("events:\n  order_paid:\n    from: [server]\n    fields:\n      plan: 123\n"))
+	if len(nonMapDiags) == 0 || nonMapDiags[0].Range.Start.Line != 5 || nonMapDiags[0].Range.Start.Column != 7 {
+		t.Fatalf("expected key span 5:7 for non-mapping analytics field, got %+v", nonMapDiags)
+	}
+}
