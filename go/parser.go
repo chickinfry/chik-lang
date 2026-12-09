@@ -24,7 +24,7 @@ func Parse(path, source string) *File {
 	p := &parser{src: source, tokens: tokens, trivia: trivia, diags: diags}
 	role := filepath.Base(path)
 	// An optional role may retain comments after its last declaration is gone.
-	allowEmpty := (role == "api.chik" || role == "clients.chik") &&
+	allowEmpty := (role == "api.chik" || role == "clients.chik" || role == "streams.chik" || role == "analytics.chik" || role == "surveys.chik") &&
 		len(tokens) == 1 && tokens[0].Kind == EOF && len(diags) == 0
 	root := p.file(allowEmpty)
 	attachTrivia(root, trivia)
@@ -210,6 +210,9 @@ var blockKinds = map[string]NodeKind{
 	"clients":    NodeClientsBlock,
 	"auth":       NodeAuthBlock,
 	"jobs":       NodeJobsBlock,
+	"streams":    NodeStreamsBlock,
+	"analytics":  NodeAnalyticsBlock,
+	"surveys":    NodeSurveysBlock,
 	"extensions": NodeExtensionsBlock,
 }
 
@@ -248,7 +251,13 @@ func (p *parser) block() *Node {
 				node.Children = append(node.Children, p.nestedBlock(sourceName(kind)))
 				continue
 			}
-			node.Children = append(node.Children, p.entries(sourceName(kind))...)
+			entries := p.entries(sourceName(kind))
+			if len(entries) == 0 {
+				p.fail(CodeExpectedName, sourceName(kind), "expected a setting")
+				p.next()
+				continue
+			}
+			node.Children = append(node.Children, entries...)
 		}
 	case NodeRoutesBlock:
 		for p.at().Kind == Ident {
@@ -258,6 +267,26 @@ func (p *parser) block() *Node {
 	case NodeTypesBlock:
 		for p.at().Kind == Ident {
 			node.Children = append(node.Children, p.typeDecl(sourceName(kind)))
+		}
+	case NodeStreamsBlock:
+		for p.at().Kind != EOF && !p.atPunct("}") {
+			if p.at().Kind == Ident {
+				node.Children = append(node.Children, p.typedSection(NodeStream, sourceName(kind)))
+				continue
+			}
+			p.fail(CodeExpectedName, sourceName(kind), "expected a stream name")
+			p.next()
+		}
+	case NodeAnalyticsBlock:
+		node.Children = p.analyticsSections()
+	case NodeSurveysBlock:
+		for p.at().Kind != EOF && !p.atPunct("}") {
+			if p.at().Kind == Ident {
+				node.Children = append(node.Children, p.surveySection(sourceName(kind)))
+				continue
+			}
+			p.fail(CodeExpectedName, sourceName(kind), "expected a survey name")
+			p.next()
 		}
 	case NodeExtensionsBlock:
 		// extensions.chik is retired: the control-plane selection is a
@@ -387,16 +416,22 @@ func (p *parser) job(path string) *Node {
 	return node
 }
 
-// operation parses `name(params) -> { fields };`.
+// operation parses `[public | internal] name(params) [one_of(...)] -> { fields }`.
 func (p *parser) operation(path string) *Node {
 	start := p.next()
 	name := start
-	internal := start.Text == "internal" && p.at().Kind == Ident
-	if internal {
+	internal, public := false, false
+	switch {
+	case start.Text == "internal" && p.at().Kind == Ident:
+		internal = true
+		name = p.next()
+	case start.Text == "public" && p.at().Kind == Ident:
+		public = true
 		name = p.next()
 	}
-	operation := &Node{Kind: NodeOperation, Name: name.Text, NameRange: nodeRange(name, name), Internal: internal}
+	operation := &Node{Kind: NodeOperation, Name: name.Text, NameRange: nodeRange(name, name), Internal: internal, Public: public}
 	pricePath := path + ".operations." + name.Text + ".price"
+	groupPath := path + ".operations." + name.Text + ".one_of"
 	path = path + "." + name.Text
 	p.expect("(", path)
 	for p.at().Kind == Ident {
@@ -409,6 +444,9 @@ func (p *parser) operation(path string) *Node {
 			p.next()
 			param.Optional = true
 		}
+		if p.atPunct("=") {
+			param.Default = p.defaultLiteral(path+"."+paramStart.Text, true, param.Optional)
+		}
 		param.Range = nodeRange(paramStart, p.at())
 		operation.Children = append(operation.Children, param)
 		if p.atPunct(",") {
@@ -418,6 +456,12 @@ func (p *parser) operation(path string) *Node {
 		break
 	}
 	p.expect(")", path)
+	// The groups constrain the input, so they are written with it, before the
+	// arrow. After `)` nothing else may follow, so the word is never read as
+	// the name of the next operation.
+	if p.atIdent("one_of") && p.peek(1).Kind == Punct && p.peek(1).Text == "(" {
+		operation.Children = append(operation.Children, p.oneOf(groupPath))
+	}
 	if !(p.atPunct("-") && p.peek(1).Kind == Punct && p.peek(1).Text == ">") {
 		p.fail(CodeExpectedToken, path, "expected ->")
 		p.skipToSemicolon()
@@ -442,6 +486,112 @@ func (p *parser) operation(path string) *Node {
 	return operation
 }
 
+// oneOf parses the group clause written between an operation's parameters and
+// its result, such as `one_of(target: [contract, id])`. Each group names
+// input fields, and the caller sends exactly one of them. The compiler checks
+// each name against the operation's input. Here a member is a plain name, not
+// a type reference, so the language server does not read it as one.
+func (p *parser) oneOf(path string) *Node {
+	keyword := p.next()
+	node := &Node{Kind: NodeOperationOneOf, Path: path, NameRange: nodeRange(keyword, keyword)}
+	p.expect("(", path)
+	seen := map[string]bool{}
+	report := func(code, message string, at *Node) {
+		p.diags = append(p.diags, Diagnostic{Code: code, Severity: "error", Path: at.Path, Message: message, Range: at.NameRange})
+	}
+	for p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+		start := p.next()
+		p.next()
+		group := &Node{Kind: NodeEntry, Name: start.Text, Path: path + "." + start.Text, NameRange: nodeRange(start, start)}
+		p.expect("[", group.Path)
+		for p.at().Kind == Ident {
+			group.Tokens = append(group.Tokens, p.next())
+			if p.atPunct(",") {
+				p.next()
+				continue
+			}
+			break
+		}
+		end := p.at()
+		p.expect("]", group.Path)
+		group.Range = nodeRange(start, end)
+		if len(group.Tokens) == 0 {
+			report(CodeExpectedName, "a group names at least one input field", group)
+		}
+		if seen[group.Name] {
+			report(CodeDuplicateName, "this group name appears more than once", group)
+		}
+		seen[group.Name] = true
+		node.Children = append(node.Children, group)
+		if p.atPunct(",") {
+			p.next()
+			continue
+		}
+		break
+	}
+	end := p.at()
+	p.expect(")", path)
+	if len(node.Children) == 0 {
+		report(CodeExpectedName, "one_of needs at least one group", node)
+	}
+	node.Range = nodeRange(keyword, end)
+	return node
+}
+
+// defaultLiteral parses the literal after `=` and reports where a default is
+// not allowed. The compiler enforces the same two rules, but on the YAML a
+// .chik file renders, where no position matches what the author wrote.
+func (p *parser) defaultLiteral(path string, input, optional bool) *Node {
+	equal := p.next()
+	switch {
+	case !input:
+		p.diags = append(p.diags, Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path,
+			Message: "a default is allowed only on input fields", Range: nodeRange(equal, equal),
+		})
+	case !optional:
+		p.diags = append(p.diags, Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path,
+			Message: "a default requires optional", Range: nodeRange(equal, equal),
+		})
+	}
+	nodes := p.value(path)
+	if len(nodes) != 1 || !p.checkLiteral(nodes[0], path) {
+		return nil
+	}
+	return &Node{Kind: NodeDefaultLiteral, Path: path, Children: nodes, Range: nodes[0].Range}
+}
+
+// checkLiteral reports the first value the grammar cannot write as a default.
+// A default is a string, null, a list, or a record, and every value inside is
+// one too.
+func (p *parser) checkLiteral(node *Node, path string) bool {
+	switch {
+	case node.Kind == NodeTypeRef && len(node.Tokens) == 1 &&
+		(node.Tokens[0].Kind == String || node.Tokens[0].Kind == Ident && node.Tokens[0].Text == "null"):
+		return true
+	case node.Kind == NodeTypeList:
+		for _, item := range node.Children {
+			if !p.checkLiteral(item, path) {
+				return false
+			}
+		}
+		return true
+	case node.Kind == NodeTypeRecord && node.Name == "":
+		for _, entry := range node.Children {
+			if len(entry.Children) != 1 || !p.checkLiteral(entry.Children[0], path) {
+				return false
+			}
+		}
+		return true
+	}
+	p.diags = append(p.diags, Diagnostic{
+		Code: CodeInvalidDefault, Severity: "error", Path: path,
+		Message: "a default is a string, null, a list, or a record of those", Range: node.Range,
+	})
+	return false
+}
+
 func (p *parser) skipToSemicolon() {
 	for p.at().Kind != EOF && !p.atPunct(";") {
 		p.next()
@@ -455,7 +605,7 @@ func (p *parser) fields(path string, input bool) []*Node {
 	for p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
 		start := p.next()
 		p.next()
-		field := &Node{Kind: NodeField, Name: start.Text}
+		field := &Node{Kind: NodeField, Name: start.Text, Path: path + "." + start.Text}
 		field.Children = p.typeExpr(path+"."+start.Text, input)
 		// `optional` after a type means the field may be omitted, which is a
 		// different thing from a nullable value. Only an input field can be
@@ -472,6 +622,9 @@ func (p *parser) fields(path string, input bool) []*Node {
 					Range:   nodeRange(modifier, modifier),
 				})
 			}
+		}
+		if p.atPunct("=") {
+			field.Default = p.defaultLiteral(path+"."+start.Text, input, field.Optional)
 		}
 		field.Range = nodeRange(start, p.at())
 		nodes = append(nodes, field)
@@ -621,6 +774,12 @@ func sourceName(kind NodeKind) string {
 		return "auth"
 	case NodeJobsBlock:
 		return "jobs"
+	case NodeStreamsBlock:
+		return "streams"
+	case NodeAnalyticsBlock:
+		return "analytics"
+	case NodeSurveysBlock:
+		return "surveys"
 	case NodeExtensionsBlock:
 		return "extensions"
 	}
@@ -690,6 +849,134 @@ func (p *parser) blockEntries(path string) []*Node {
 		continue
 	}
 	return nodes
+}
+
+// typedSection parses a named section `name { key: value ... }` inside a block
+// where a `fields:` entry reuses the operation input type expression grammar.
+func (p *parser) typedSection(kind NodeKind, parentPath string) *Node {
+	start := p.next()
+	path := parentPath + "." + start.Text
+	node := &Node{Kind: kind, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
+	if !p.expect("{", path) {
+		return node
+	}
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+			entryStart := p.next()
+			p.next()
+			entryPath := path + "." + entryStart.Text
+			entry := &Node{Kind: NodeEntry, Name: entryStart.Text, Path: entryPath, NameRange: nodeRange(entryStart, entryStart)}
+			if entryStart.Text == "fields" {
+				entry.Children = p.typeExpr(entryPath, true)
+			} else {
+				entry.Children = p.value(entryPath)
+			}
+			entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
+			p.endEntry(entryPath)
+			node.Children = append(node.Children, entry)
+			continue
+		}
+		p.fail(CodeExpectedName, path, "expected a setting")
+		p.next()
+	}
+	end := p.at()
+	p.expect("}", path)
+	node.Range = nodeRange(start, end)
+	return node
+}
+
+// analyticsSections parses `collection { ... }` and `events { <name> { ... } }`
+// inside an analytics block, always consuming at least one token per iteration.
+func (p *parser) analyticsSections() []*Node {
+	var nodes []*Node
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
+			start := p.next()
+			p.next()
+			switch start.Text {
+			case "events":
+				section := &Node{Kind: NodeEntry, Name: "events", Path: "events", NameRange: nodeRange(start, start)}
+				for p.at().Kind != EOF && !p.atPunct("}") {
+					if p.at().Kind == Ident {
+						section.Children = append(section.Children, p.typedSection(NodeAnalyticsEvent, "events"))
+						continue
+					}
+					p.fail(CodeExpectedName, "events", "expected an event name")
+					p.next()
+				}
+				end := p.at()
+				p.expect("}", "events")
+				section.Range = nodeRange(start, end)
+				nodes = append(nodes, section)
+			case "collection":
+				section := &Node{Kind: NodeEntry, Name: "collection", Path: "collection", NameRange: nodeRange(start, start)}
+				for p.at().Kind != EOF && !p.atPunct("}") {
+					if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+						entryStart := p.next()
+						p.next()
+						entryPath := "collection." + entryStart.Text
+						entry := &Node{Kind: NodeEntry, Name: entryStart.Text, Path: entryPath, NameRange: nodeRange(entryStart, entryStart)}
+						entry.Children = p.value(entryPath)
+						entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
+						p.endEntry(entryPath)
+						section.Children = append(section.Children, entry)
+						continue
+					}
+					p.fail(CodeExpectedName, "collection", "expected a setting")
+					p.next()
+				}
+				end := p.at()
+				p.expect("}", "collection")
+				section.Range = nodeRange(start, end)
+				nodes = append(nodes, section)
+			default:
+				p.fail(CodeExpectedName, "analytics", "expected collection or events")
+				depth := 1
+				for p.at().Kind != EOF && depth > 0 {
+					if p.atPunct("{") {
+						depth++
+					} else if p.atPunct("}") {
+						depth--
+					}
+					p.next()
+				}
+			}
+			continue
+		}
+		p.fail(CodeExpectedName, "analytics", "expected a collection or events block")
+		p.next()
+	}
+	return nodes
+}
+
+// surveySection parses `name { key: value ... }` inside a surveys block, always
+// consuming at least one token per iteration.
+func (p *parser) surveySection(parentPath string) *Node {
+	start := p.next()
+	path := parentPath + "." + start.Text
+	node := &Node{Kind: NodeSurvey, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
+	if !p.expect("{", path) {
+		return node
+	}
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+			entryStart := p.next()
+			p.next()
+			entryPath := path + "." + entryStart.Text
+			entry := &Node{Kind: NodeEntry, Name: entryStart.Text, Path: entryPath, NameRange: nodeRange(entryStart, entryStart)}
+			entry.Children = p.value(entryPath)
+			entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
+			p.endEntry(entryPath)
+			node.Children = append(node.Children, entry)
+			continue
+		}
+		p.fail(CodeExpectedName, path, "expected a setting")
+		p.next()
+	}
+	end := p.at()
+	p.expect("}", path)
+	node.Range = nodeRange(start, end)
+	return node
 }
 
 // outsideBeta reports a construct the language defines but the beta does not

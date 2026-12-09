@@ -1,0 +1,11 @@
+types {
+  A = B?
+  B = A?
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { x: A }
+  }
+}

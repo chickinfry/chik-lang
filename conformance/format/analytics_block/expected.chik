@@ -1,0 +1,15 @@
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+      }
+    }
+  }
+}

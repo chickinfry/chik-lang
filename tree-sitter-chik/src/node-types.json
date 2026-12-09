@@ -26,6 +26,85 @@
     }
   },
   {
+    "type": "analytics_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "analytics_collection",
+          "named": true
+        },
+        {
+          "type": "analytics_events",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "analytics_collection",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "analytics_event",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        },
+        {
+          "type": "stream_fields",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "analytics_events",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "analytics_event",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "block_role",
     "named": true,
     "fields": {}
@@ -191,6 +270,22 @@
     }
   },
   {
+    "type": "default_literal",
+    "named": true,
+    "fields": {
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "literal",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "field",
     "named": true,
     "fields": {
@@ -248,6 +343,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "default_literal",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -260,6 +365,115 @@
       "types": [
         {
           "type": "field",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "literal",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "literal_list",
+          "named": true
+        },
+        {
+          "type": "literal_record",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "literal_field",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "literal",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "literal_field_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "literal_field",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "literal_item_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "literal",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "literal_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "literal_item_list",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "literal_record",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "literal_field_list",
           "named": true
         }
       ]
@@ -306,6 +520,47 @@
     }
   },
   {
+    "type": "one_of_clause",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "one_of_group",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "one_of_group",
+    "named": true,
+    "fields": {
+      "member": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "operation",
     "named": true,
     "fields": {
@@ -326,6 +581,10 @@
       "types": [
         {
           "type": "address",
+          "named": true
+        },
+        {
+          "type": "one_of_clause",
           "named": true
         },
         {
@@ -437,6 +696,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "default_literal",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -576,6 +845,10 @@
       "required": false,
       "types": [
         {
+          "type": "analytics_block",
+          "named": true
+        },
+        {
           "type": "config_block",
           "named": true
         },
@@ -588,7 +861,121 @@
           "named": true
         },
         {
+          "type": "streams_block",
+          "named": true
+        },
+        {
+          "type": "surveys_block",
+          "named": true
+        },
+        {
           "type": "types_block",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "stream",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        },
+        {
+          "type": "stream_fields",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "stream_fields",
+    "named": true,
+    "fields": {
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "streams_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "stream",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "survey",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "surveys_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "survey",
           "named": true
         }
       ]
@@ -614,7 +1001,31 @@
       "required": true,
       "types": [
         {
+          "type": "identifier",
+          "named": true
+        },
+        {
+          "type": "map_type",
+          "named": true
+        },
+        {
+          "type": "page_type",
+          "named": true
+        },
+        {
+          "type": "primitive_type",
+          "named": true
+        },
+        {
           "type": "record",
+          "named": true
+        },
+        {
+          "type": "type_list",
+          "named": true
+        },
+        {
+          "type": "type_nullable",
           "named": true
         },
         {
@@ -828,6 +1239,10 @@
     "named": false
   },
   {
+    "type": "analytics",
+    "named": false
+  },
+  {
     "type": "at",
     "named": false
   },
@@ -845,11 +1260,23 @@
     "named": false
   },
   {
+    "type": "collection",
+    "named": false
+  },
+  {
     "type": "database",
     "named": false
   },
   {
+    "type": "events",
+    "named": false
+  },
+  {
     "type": "false",
+    "named": false
+  },
+  {
+    "type": "fields",
     "named": false
   },
   {
@@ -886,8 +1313,16 @@
     "named": true
   },
   {
+    "type": "null",
+    "named": false
+  },
+  {
     "type": "number",
     "named": true
+  },
+  {
+    "type": "one_of",
+    "named": false
   },
   {
     "type": "operations",
@@ -914,12 +1349,20 @@
     "named": false
   },
   {
+    "type": "streams",
+    "named": false
+  },
+  {
     "type": "string",
     "named": false
   },
   {
     "type": "string",
     "named": true
+  },
+  {
+    "type": "surveys",
+    "named": false
   },
   {
     "type": "timestamp",

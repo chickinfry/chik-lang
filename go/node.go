@@ -14,6 +14,12 @@ const (
 	NodeClientsBlock    NodeKind = "ClientsBlock"
 	NodeAuthBlock       NodeKind = "AuthBlock"
 	NodeJobsBlock       NodeKind = "JobsBlock"
+	NodeStreamsBlock    NodeKind = "StreamsBlock"
+	NodeStream          NodeKind = "Stream"
+	NodeAnalyticsBlock  NodeKind = "AnalyticsBlock"
+	NodeAnalyticsEvent  NodeKind = "AnalyticsEvent"
+	NodeSurveysBlock    NodeKind = "SurveysBlock"
+	NodeSurvey          NodeKind = "Survey"
 	NodeExtensionsBlock NodeKind = "ExtensionsBlock"
 	NodeTypesBlock      NodeKind = "TypesBlock"
 	NodeServicesBlock   NodeKind = "ServicesBlock"
@@ -21,18 +27,25 @@ const (
 	NodeService         NodeKind = "Service"
 	NodeJob             NodeKind = "Job"
 	NodeOperation       NodeKind = "Operation"
-	NodeOperationPrice  NodeKind = "OperationPrice"
-	NodeParam           NodeKind = "Param"
-	NodeResult          NodeKind = "Result"
-	NodeField           NodeKind = "Field"
-	NodeTypeRef         NodeKind = "TypeRef"
-	NodeTypeList        NodeKind = "TypeList"
-	NodeTypeNullable    NodeKind = "TypeNullable"
-	NodeTypeRecord      NodeKind = "TypeRecord"
-	NodeTable           NodeKind = "Table"
-	NodeColumn          NodeKind = "Column"
-	NodeEntry           NodeKind = "Entry"
-	NodeError           NodeKind = "Error"
+	// NodeOperationOneOf is the group clause written after an operation's
+	// parameters. Each child entry is one group: its name is the group name and
+	// its tokens are the input fields the caller picks exactly one of.
+	NodeOperationOneOf NodeKind = "OperationOneOf"
+	NodeOperationPrice NodeKind = "OperationPrice"
+	NodeParam          NodeKind = "Param"
+	NodeResult         NodeKind = "Result"
+	NodeField          NodeKind = "Field"
+	NodeTypeRef        NodeKind = "TypeRef"
+	NodeTypeList       NodeKind = "TypeList"
+	NodeTypeNullable   NodeKind = "TypeNullable"
+	NodeTypeRecord     NodeKind = "TypeRecord"
+	// NodeDefaultLiteral is the literal an input field takes when the caller
+	// omits it. Its one child is the literal value.
+	NodeDefaultLiteral NodeKind = "DefaultLiteral"
+	NodeTable          NodeKind = "Table"
+	NodeColumn         NodeKind = "Column"
+	NodeEntry          NodeKind = "Entry"
+	NodeError          NodeKind = "Error"
 )
 
 // Node is one concrete syntax tree node. A node has either children or tokens,
@@ -48,6 +61,11 @@ type Node struct {
 	Optional bool
 	// Internal marks a server-only operation.
 	Internal bool
+	// Public marks an operation that a caller reaches without a session.
+	Public bool
+	// Default is the literal an input field takes when the caller omits it.
+	// Its one child is the literal: a string, null, a list, or a record.
+	Default *Node
 	// NameRange covers the block keyword, which is the range a duplicate-block
 	// diagnostic points at.
 	NameRange Range

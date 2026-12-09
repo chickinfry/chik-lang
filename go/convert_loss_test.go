@@ -11,8 +11,10 @@ import (
 func TestConvertRefusesLoss(t *testing.T) {
 	cases := []struct{ name, role, source, want string }{
 		{"one_of group", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          rows:\n            type: list\n            optional: true\n            items:\n              a: {type: string, optional: true}\n              b: {type: string, optional: true}\n            one_of: {x: [a, b]}\n", "one_of"},
-		{"input default", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, optional: true, default: \"x\"}\n", "default"},
-		{"public selector", "api", "services:\n  s:\n    operations:\n      o:\n        public: true\n", "public"},
+		{"default without optional", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, default: \"x\"}\n", "default requires optional"},
+		{"default that is not a literal", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, optional: true, default: true}\n", "a default must be a string"},
+		{"public that is not a boolean", "api", "services:\n  s:\n    operations:\n      o:\n        public: \"true\"\n", "public must be true or false"},
+		{"one_of that is not a group map", "api", "services:\n  s:\n    operations:\n      o:\n        one_of: {target: a}\n", "one_of must map group names"},
 		{"operation method", "api", "services:\n  s:\n    operations:\n      o:\n        method: GET\n", "method"},
 		{name: "operation price", role: "api", source: "services:\n  s:\n    operations:\n      o:\n        price: { amount: 0.50, currency: usd }\n", want: "price"},
 		{"not a mapping", "project", "- one\n", "not a mapping"},
@@ -38,6 +40,25 @@ func TestConvertRefusesLoss(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestConvertKeepsWholeNumbers keeps a whole number a number. Quoting every
+// item of a list handed the compiler a list of strings for an integer column,
+// and a hexadecimal or padded spelling is no token the .chik lexer reads back.
+func TestConvertKeepsWholeNumbers(t *testing.T) {
+	source := []byte("database:\n  profile: postgresql\n  tables:\n    readings:\n      columns:\n        id: {type: id}\n        value: {type: integer}\n      checks:\n        values: {column: value, in: [0x1F, 007, +5, -1]}\n        single: {column: value, eq: {value: 010}}\n")
+	converted, diagnostics := Convert("schema", source)
+	if len(diagnostics) != 0 {
+		t.Fatalf("refused: %+v", diagnostics)
+	}
+	for _, want := range []string{"in: [31, 7, 5, -1]", "eq: { value: 8 }"} {
+		if !strings.Contains(converted, want) {
+			t.Fatalf("converted file lacks %q:\n%s", want, converted)
+		}
+	}
+	// The compiler reads a check value by the column type, so the numbers have
+	// to come back as the same integers the YAML spellings denote.
+	assertRenderedYAML(t, "schema", converted, []byte("database:\n  profile: postgresql\n  tables:\n    readings:\n      columns:\n        id: {type: id}\n        value: {type: integer}\n      checks:\n        values: {column: value, in: [31, 7, 5, -1]}\n        single: {column: value, eq: {value: 8}}\n"))
 }
 
 // TestConvertKeepsColumnDefault keeps the other half: a database column

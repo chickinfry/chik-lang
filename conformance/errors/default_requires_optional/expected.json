@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0303",
+      "severity": "error",
+      "path": "services.posts.get.title",
+      "range": {
+        "start": {"line": 4, "column": 25},
+        "end": {"line": 4, "column": 26}
+      }
+    }
+  ]
+}

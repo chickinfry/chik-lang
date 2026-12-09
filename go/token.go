@@ -105,6 +105,7 @@ const (
 	CodeUnionVariant    = "CHK0306"
 	CodeUnionReserved   = "CHK0307"
 	CodeEmptyRecord     = "CHK0308"
+	CodeInvalidDefault  = "CHK0309"
 
 	CodeInvalidMethod   = "CHK0401"
 	CodeInvalidPath     = "CHK0402"

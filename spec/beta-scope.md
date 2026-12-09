@@ -87,6 +87,15 @@ database {
       }
       checks {
         title_present { column: title, non_blank: true }
+        slug_present {
+          when: { column: title, ne: { value: "Untitled" } }
+          then: {
+            all: [
+              { column: slug, non_blank: true },
+              { column: slug, ne: { column: title } },
+            ],
+          }
+        }
       }
     }
   }
@@ -103,6 +112,12 @@ spellings of one declaration; write one of them, not both.
 A check predicate keeps the typed tree shape from YAML: `column`, `all`, `any`,
 `not`, `when`, `then`, `in`, `eq`, `ne`, `lt`, `lte`, `gt`, `gte`,
 `is_null`, `non_blank`.
+
+`all` and `any` hold a list of predicates and `in` holds a list of values. A
+list may stay on one line or break, with one item per line. A value keeps its
+type on the way to YAML: a number stays a number, so `in: [-1, 1]` compares
+with two integers, and a string that reads like another type is written in
+quotes, as in `in: ["0", "true"]`.
 
 ## api.chik
 
@@ -129,13 +144,13 @@ services {
 }
 ```
 
-The beta operation form has no `public` selector and no `at` address: both are
-later-release features. Input and output fields keep the YAML metadata
-`optional`, `nullable`, `default`, object `fields`, and list `items`, plus the
-`one_of` group map.
+The beta operation form has no `at` address: it is a later-release feature.
+`public` is the beta spelling of the YAML `public: true`. Input and output
+fields keep the YAML metadata `optional`, `nullable`, `default`, object
+`fields`, and list `items`.
 
 ```text
-create(title: string, subtitle: string optional, cover: string? optional)
+create(title: string, subtitle: string optional = "Untitled", cover: string? optional)
   -> { id: id }
 ```
 
@@ -147,10 +162,38 @@ field may be named `optional`.
 `optional` applies to input fields. An output field is always present, so
 `optional` there is `CHK0303`.
 
+Prefix an operation with `public` to let a caller reach it without a session.
+It maps to `services.<service>.operations.<operation>.public: true` in YAML.
+An operation without the prefix is protected when the project declares
+authentication.
+
+A default is written after `=`, last on the field:
+
+```text
+create(title: string optional = "Untitled", tags: { id: id }[] optional = [], note: string? optional = null)
+  -> { id: id }
+```
+
+A default requires `optional` and is allowed on input fields only. It is a
+string, `null`, a list, or a record of literals, and it maps to the field's
+`default` in YAML.
+
 Prefix an operation with `internal` to declare a server-only queue target.
 For example, `internal digest(topic_name: string) -> {}` maps to
 `services.<service>.operations.digest.internal: true` in YAML. The operation
 does not have an HTTP route.
+
+A group says the caller sends exactly one of the fields it names. It is
+written between the parameters and the arrow and maps to the operation's
+`one_of` map in YAML:
+
+```text
+preview(project_id: id, contract: string optional, id: id optional) one_of(target: [contract, id])
+  -> { id: id }
+```
+
+A `one_of` map inside a list field, which groups the fields of each item, has
+no beta form yet.
 
 ## clients.chik
 
@@ -159,6 +202,78 @@ clients {
   web: { template: "typescript", api: "full" }
 }
 ```
+
+## streams.chik
+
+```text
+streams {
+  orders {
+    table: "order_events"
+    partition_by: ["organization_id", "event_date"]
+    retention_days: 90
+    fields: {
+      order_id: id,
+      sku: string,
+      note: string? optional,
+    }
+  }
+}
+```
+
+Each named stream declares `retention_days` (`1` to `3650`), `fields`
+(`id`, `string`, `timestamp`, nested records, and object lists with `?` and
+`optional`, without `= default` or `one_of`), and optional `table` (unique
+across all streams, defaulting to the stream name) and `partition_by` (fixed to
+`["organization_id", "event_date"]`). Top-level fields cannot use the reserved
+host envelope names (`event_id`, `timestamp`, `event_date`, `organization_id`,
+`project_id`, `environment_id`, `release_id`). Named record types declared in a
+`types` block in the same file may be referenced inside `fields`.
+
+## analytics.chik
+
+```text
+analytics {
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+      }
+    }
+  }
+}
+```
+
+Each named event inside `events` declares `from` (a non-empty list of source
+names) and optional `fields` supporting `id`, `string`, `timestamp`, `json`,
+nested records, and lists, with `?` (nullable) and `optional` (default values
+and `one_of` groups are not allowed). An optional `collection` section sets
+`events` (`true` or `false`, default `false`) and `consent` (`"required"` or
+`"granted"`, default `"required"`), and `collection` and `events` may appear in
+either order (at most once each). Named record types declared in a `types` block
+in the same file may be referenced inside `fields`.
+
+## surveys.chik
+
+```text
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+}
+```
+
+Each named survey declares `type` (`"score"`, `"choice"`, or `"text"`),
+`question`, `show_after`, and optional `labels` (two strings for `"score"`),
+`choices` (for `"choice"`), `share` (`0` to `100`), `once` (`true` or `false`),
+and `stop_after` (`>= 1`).
 
 ## auth.chik
 
@@ -261,7 +376,6 @@ position, exactly as YAML refuses an unknown capability.
 | --- | --- |
 | `routes` block | New capability, not in YAML today. |
 | `at METHOD "path"` | New capability. |
-| `public` selector | The YAML form exists but the beta grammar keeps the current YAML key. |
 | `Page<T>` | New capability. |
 | `union(kind)` | New capability. |
 | `json` | New capability. |

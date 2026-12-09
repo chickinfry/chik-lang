@@ -1,0 +1,16 @@
+collection:
+  events: true
+  consent: required
+events:
+  order_paid:
+    from:
+      - server
+    fields:
+      order_id:
+        type: id
+      plan:
+        type: string
+      note:
+        type: string
+        nullable: true
+        optional: true

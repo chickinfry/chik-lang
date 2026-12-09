@@ -1,0 +1,12 @@
+types {
+  Opt = string?
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { note: Opt? }
+    }
+  }
+}

@@ -1,0 +1,10 @@
+types {
+  Node = { next: Node? }
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { root: Node }
+  }
+}

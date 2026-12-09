@@ -1,0 +1,11 @@
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+}

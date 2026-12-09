@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0309",
+      "severity": "error",
+      "path": "services.posts.get.title",
+      "range": {
+        "start": {"line": 4, "column": 36},
+        "end": {"line": 4, "column": 41}
+      }
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+types {
+  Opt = string?
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: { note: Opt? }
+  }
+}

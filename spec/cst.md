@@ -39,12 +39,20 @@ owns, including punctuation.
 | `AuthBlock` | decls | |
 | `JobsBlock` | jobs | |
 | `Job` | decls | One named block per scheduled job. |
+| `StreamsBlock` | streams | |
+| `Stream` | entries | Named stream inside `streams`. |
+| `AnalyticsBlock` | collection and events sections | |
+| `AnalyticsEvent` | entries | Named event inside `analytics.events`. |
+| `SurveysBlock` | surveys | |
+| `Survey` | entries | Named survey inside `surveys`. |
 | `ExtensionsBlock` | decls | |
-| `TypesBlock` | type decls | Later release; parsed but rejected by beta. |
+| `TypesBlock` | type decls | Named record types in `api.chik`, `streams.chik`, and `analytics.chik`. |
 | `ServicesBlock` | services | |
 | `RoutesBlock` | routes | Later release. |
 | `Service` | operations | |
-| `Operation` | params, result | |
+| `Operation` | params, groups, result | |
+| `OperationOneOf` | groups | The `one_of(...)` clause between the parameters and the result. |
+| `DefaultLiteral` | literal | The value after `=` on a `Param` or `Field`. It is reached through the node's default, not through its children, so it is never read as a type. |
 | `Param` | type | |
 | `Result` | fields | |
 | `Field` | type | |

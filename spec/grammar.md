@@ -6,7 +6,7 @@ draft and a later decision disagree, the decision wins and this page records it.
 
 ## Files
 
-A project declares up to six role files under `chik/`:
+A project declares up to nine role files under `chik/`:
 
 | File | Declares |
 | --- | --- |
@@ -16,6 +16,9 @@ A project declares up to six role files under `chik/`:
 | `project.chik` | Project name, generation targets, storage, named KV stores, named AI connections, vault, realtime, and the control-plane key. |
 | `clients.chik` | Named client applications. |
 | `jobs.chik` | Scheduled jobs. |
+| `streams.chik` | Event streams and their target tables. |
+| `analytics.chik` | Analytics events and their payload fields. |
+| `surveys.chik` | In-product surveys and their delivery rules. |
 
 Every file is UTF-8. A file may use either line ending, and a formatter
 normalizes to LF.
@@ -40,13 +43,19 @@ types      = "types", "{", {type_decl, [semi]}, "}" ;
 services   = "services", "{", {service}, "}" ;
 routes     = "routes", "{", {route, [semi]}, "}" ;
 
-type_decl  = TypeName, "=", (record | union) ;
+type_decl  = TypeName, "=", (type | union) ;
 service    = name, "{", "operations", "{", {operation, [semi]}, "}", "}" ;
-operation  = ["public" | "internal"], name, "(", [fields], ")", "->", record, ["at", method, path] ;
+operation  = ["public" | "internal"], name, "(", [fields], ")", [one_of], "->", record, ["at", method, path] ;
+one_of     = "one_of", "(", group, {",", group}, [","], ")" ;
+group      = name, ":", "[", name, {",", name}, [","], "]" ;
 route      = name, method, path ;
 
 fields     = field, {",", field}, [","] ;
-field      = name, ":", type ;
+field      = name, ":", type, ["optional"], ["=", literal] ;
+literal    = string | "null" | list | literal_record ;
+list       = "[", [literal, {",", literal}, [","]], "]" ;
+literal_record = "{", [literal_field, {",", literal_field}, [","]], "}" ;
+literal_field  = name, ":", literal ;
 record     = "{", [fields], "}" ;
 union      = "union", "(", name, ")", "{", variant, {variant, [semi]}, "}" ;
 variant    = name, ":", record ;
@@ -110,6 +119,22 @@ not a reserved keyword, so a field may be named `optional`.
 `optional` applies to input fields only. An output field is always present, so
 `optional` there is `CHK0303`.
 
+### Defaults
+
+A default is the value a request takes when the caller leaves the field out.
+It is written last, after `=`:
+
+```text
+create(title: string, subtitle: string optional = "Untitled", note: string? optional = null) -> { id: id }
+```
+
+A default requires `optional`, and it is allowed on input fields only. Either
+violation is `CHK0303`, reported at the `=`.
+
+A default is a literal: a string, `null`, a list, or a record of literals. A
+number, a boolean, or a bare name is `CHK0309`. The compiler rejects a default
+that does not match the field's type, such as `null` on a field without `?`.
+
 `T[]` is a list. `string?[]` is a list of nullable strings.
 `string[]?` is a nullable list. `T[][]` is a list of lists. `T??` is an
 error.
@@ -164,8 +189,38 @@ services {
 An operation without `public` is protected when the project uses
 authentication. In a project without authentication, `public` is an error.
 
-Names: type names are `UpperCamelCase`. Service, operation, field, route, and
-union tag names are `lower_snake_case`.
+`public` is a word, not a reserved keyword. An operation may be named
+`public`, as one may be named `internal`.
+
+Names: type names are `UpperCamelCase`. Service, operation, field, route,
+stream, analytics event, survey, and union tag names are `lower_snake_case`.
+
+### Input groups
+
+A group says the caller sends exactly one of the fields it names. It is
+written between the parameters and the arrow, so it sits with the input it
+constrains:
+
+```text
+services {
+  deployment {
+    operations {
+      preview(project_id: id, contract: string optional, id: id optional) one_of(target: [contract, id]) -> { id: id }
+    }
+  }
+}
+```
+
+`one_of(...)` holds one or more `group: [field, ...]` pairs, separated by
+commas. In YAML the clause is the operation's `one_of` map.
+
+The compiler checks a group against the operation's input. A group names at
+least two input fields. Each member is optional, has no default, and belongs
+to one group only.
+
+`one_of` is a word, not a reserved keyword. An operation may be named
+`one_of`: a group clause can follow only the closing parenthesis of a
+parameter list, so the two never meet.
 
 ### Addresses
 
@@ -206,6 +261,160 @@ session.
 
 Allowed methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and
 `OPTIONS`.
+
+## Streams
+
+```ebnf
+streams_file  = [types], streams ;
+streams       = "streams", "{", {stream}, "}" ;
+stream        = name, "{", {stream_entry, [semi]}, "}" ;
+stream_entry  = "fields", ":", (record | TypeName)
+              | "table", ":", string
+              | "partition_by", ":", "[", string, {",", string}, [","], "]"
+              | "retention_days", ":", number ;
+```
+
+```text
+streams {
+  orders {
+    table: "order_events"
+    partition_by: ["organization_id", "event_date"]
+    retention_days: 90
+    fields: {
+      order_id: id,
+      sku: string,
+      note: string? optional,
+      customer: {
+        email: string,
+        tier: string? optional,
+      }
+    }
+  }
+}
+```
+
+`streams` declares named event streams in `chik/streams.chik`. Each stream
+block specifies `retention_days` (an integer from `1` to `3650`), `fields`
+(a non-empty inline `record` or a `TypeName` resolving to a non-empty record),
+and optional `table` and `partition_by` settings.
+
+- Stream names must be unique `lower_snake_case` identifiers of at most 32
+  characters and cannot be `constructor` or `prototype`.
+- `table` defaults to the stream name, must be a `lower_snake_case` identifier
+  of at most 63 characters (not `constructor` or `prototype`), and must be
+  unique across all streams in the file (including implicit defaults).
+- `partition_by` defaults to `["organization_id", "event_date"]`, and when
+  written must be exactly `["organization_id", "event_date"]`.
+- Stream fields allow `id`, `string`, `timestamp`, nested records `{ ... }`,
+  and object lists `{ ... }[]`, with `?` (nullable) and `optional`. Default
+  values (`= ...`) and `one_of` groups are not allowed on stream fields.
+- Top-level field names cannot use the reserved host envelope columns
+  `event_id`, `timestamp`, `event_date`, `organization_id`, `project_id`,
+  `environment_id`, or `release_id`, and no field may be named `constructor` or
+  `prototype`.
+- A `types` block may appear in the same file to define named records
+  referenced by `fields`.
+
+## Analytics
+
+```ebnf
+analytics_file     = [types], analytics ;
+analytics          = "analytics", "{", {collection_section | events_section}, "}" ;
+collection_section = "collection", "{", {collection_entry, [semi]}, "}" ;
+collection_entry   = "events", ":", boolean
+                   | "consent", ":", string ;
+events_section     = "events", "{", {analytics_event}, "}" ;
+analytics_event    = name, "{", {event_entry, [semi]}, "}" ;
+event_entry        = "from", ":", "[", string, {",", string}, [","], "]"
+                   | "fields", ":", (record | TypeName) ;
+```
+
+```text
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+        note: string? optional,
+      }
+    }
+  }
+}
+```
+
+`analytics` declares optional collection policy (`collection`) and named product
+analytics events (`events`) in `chik/analytics.chik`. The `collection` and
+`events` sections may appear in either order, each at most once. Event
+collection defaults to disabled (`events: false`, `consent: "required"`). Each
+event name is `lower_snake_case` and unique within the `events` block.
+
+| Section / Key | Value | Meaning |
+| --- | --- | --- |
+| `collection.events` | boolean | Enables or disables analytics event capture (default `false`). |
+| `collection.consent` | `"required"` or `"granted"` | Consent policy reported to clients (default `"required"`). |
+| `events.<name>.from` | non-empty list of strings | Allowed emission origins (such as `"server"` or a named client app). |
+| `events.<name>.fields` | inline `record` or `TypeName` | Optional event payload fields supporting `id`, `string`, `timestamp`, `json`, nested records `{ ... }`, and lists `{ ... }[]`, with `?` (nullable) and `optional`. Default values (`= ...`) and `one_of` groups are not allowed. |
+
+A `types` block may appear in the same file to define named records referenced
+by `fields`.
+
+## Surveys
+
+```ebnf
+surveys_file = surveys ;
+surveys      = "surveys", "{", {survey}, "}" ;
+survey       = name, "{", {survey_entry, [semi]}, "}" ;
+survey_entry = "type", ":", string
+             | "question", ":", string
+             | "show_after", ":", string
+             | "labels", ":", "[", string, ",", string, [","], "]"
+             | "choices", ":", "[", string, {",", string}, [","], "]"
+             | "share", ":", number
+             | "once", ":", boolean
+             | "stop_after", ":", number ;
+```
+
+```text
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+  first_visit {
+    type: "choice"
+    question: "How did you first hear about us?"
+    choices: ["Friend or colleague", "Search", "Other"]
+    show_after: "workspace_created"
+    once: true
+    stop_after: 500
+  }
+}
+```
+
+`surveys` declares named in-product surveys in `chik/surveys.chik`. Each survey
+name is `lower_snake_case` and unique within the `surveys` block.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `type` | `"score"`, `"choice"`, or `"text"` | Answer shape (`0`–`10` numeric scale, single choice from `choices`, or free text). |
+| `question` | string | Prompt text displayed to the respondent. |
+| `show_after` | string | Required name of the analytics event that makes the survey eligible. Cross-file resolution against `chik/analytics.chik` is validated by the project compiler (LSP resolves go-to-definition within the same `chik/` directory). |
+| `labels` | two strings | Optional lower and upper endpoint labels for `type: "score"` surveys. |
+| `choices` | non-empty list of strings | Required answer choices for `type: "choice"` surveys. |
+| `share` | integer `0` to `100` | Optional percentage of eligible respondents sampled into the survey (default `100`). |
+| `once` | boolean | Optional per-person ask-once flag (`true` by default). |
+| `stop_after` | integer `>= 1` | Optional target answer count after which the survey stops showing. |
 
 ## Overlap
 

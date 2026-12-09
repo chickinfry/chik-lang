@@ -1,0 +1,8 @@
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { tags: string[] }
+    }
+  }
+}

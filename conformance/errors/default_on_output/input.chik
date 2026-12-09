@@ -1,0 +1,7 @@
+services {
+  posts {
+    operations {
+      get() -> { note: string = "x" }
+    }
+  }
+}

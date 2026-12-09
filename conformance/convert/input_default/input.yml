@@ -1,0 +1,8 @@
+services:
+  posts:
+    operations:
+      create:
+        input:
+          title: {type: string, optional: true, default: "Untitled"}
+          cover: {type: string, nullable: true, optional: true, default: null}
+          tags: {type: list, optional: true, items: {id: {type: id}}, default: []}

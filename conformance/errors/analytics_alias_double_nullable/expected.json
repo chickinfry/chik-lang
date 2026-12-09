@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0601",
+      "severity": "error",
+      "path": "events.signup.fields.note",
+      "range": {
+        "start": {"line": 9, "column": 23},
+        "end": {"line": 9, "column": 26}
+      }
+    }
+  ]
+}

@@ -30,6 +30,7 @@ and the range. Wording is not compared; see [error presentation](error-presentat
 | `CHK0306` | types | union variant count | A union with fewer than two variants. |
 | `CHK0307` | types | union reserved field | A variant redeclares the discriminator field. |
 | `CHK0308` | types | empty record | An empty record where at least one field is required. |
+| `CHK0309` | types | invalid default | A default that is not a string, null, a list, or a record of those. |
 | `CHK0401` | operations | invalid method | A method outside the allowed set. |
 | `CHK0402` | operations | invalid path | A path that breaks the address rules. |
 | `CHK0403` | operations | path parameter | A path placeholder that does not match an input. |

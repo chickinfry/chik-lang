@@ -32,11 +32,14 @@ func TestExamplesParseCleanly(t *testing.T) {
 func TestExamplesMatchTheCorpus(t *testing.T) {
 	root := corpusRoot(t)
 	cases := map[string]string{
-		"project": "convert/plain_project/expected/project.chik",
-		"schema":  "convert/schema_columns/expected/schema.chik",
-		"api":     "convert/api_scalar_operation/expected/api.chik",
-		"clients": "convert/clients_named_apps/expected/clients.chik",
-		"auth":    "convert/auth_policy/expected/auth.chik",
+		"project":   "convert/plain_project/expected/project.chik",
+		"schema":    "convert/schema_columns/expected/schema.chik",
+		"api":       "convert/api_scalar_operation/expected/api.chik",
+		"clients":   "convert/clients_named_apps/expected/clients.chik",
+		"auth":      "convert/auth_policy/expected/auth.chik",
+		"streams":   "convert/streams_basic/expected/streams.chik",
+		"analytics": "convert/analytics_basic/expected/analytics.chik",
+		"surveys":   "convert/surveys_basic/expected/surveys.chik",
 	}
 	for role, relative := range cases {
 		t.Run(role, func(t *testing.T) {
@@ -57,9 +60,9 @@ func TestExamplesMatchTheCorpus(t *testing.T) {
 }
 
 // Every role file has an example, and no example names a role the project
-// does not have. The roles decision fixed five files and retired extensions.
-func TestExamplesCoverTheFiveRoleFiles(t *testing.T) {
-	want := []string{"api", "auth", "clients", "project", "schema"}
+// does not have.
+func TestExamplesCoverTheEightRoleFiles(t *testing.T) {
+	want := []string{"analytics", "api", "auth", "clients", "project", "schema", "streams", "surveys"}
 	got := make([]string, 0, len(Examples()))
 	for _, example := range Examples() {
 		got = append(got, example.Role)

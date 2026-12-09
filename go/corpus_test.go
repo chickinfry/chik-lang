@@ -30,6 +30,9 @@ func TestRoundtripCases(t *testing.T) {
 				t.Fatal(err)
 			}
 			file := Parse(path, string(source))
+			for _, diagnostic := range file.Diagnostics {
+				t.Errorf("%s: %s", diagnostic.Code, diagnostic.Message)
+			}
 			if got := Format(file); got != string(source) {
 				t.Fatalf("format changed the corpus fixed point\nwant:\n%s\ngot:\n%s", source, got)
 			}

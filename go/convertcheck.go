@@ -2,6 +2,7 @@ package chiklang
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -25,10 +26,17 @@ type refusal struct {
 // result.
 func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 	var context apiMapping
-	if role == "api" {
+	switch role {
+	case "api":
 		context = apiDocument
+	case "streams":
+		context = streamsDocument
+	case "analytics":
+		context = analyticsDocument
+	case "surveys":
+		context = surveysDocument
 	}
-	c := convertCheck{source: source}
+	c := convertCheck{source: source, role: role}
 	if role == "project" {
 		c.checkProjectKV(node)
 		c.checkProjectAI(node)
@@ -69,6 +77,7 @@ type convertCheck struct {
 	refusals []refusal
 	source   []byte
 	lines    []string
+	role     string
 }
 
 type apiMapping int
@@ -80,13 +89,66 @@ const (
 	apiService
 	apiOperationNames
 	apiOperation
-	apiFieldNames
-	apiField
+	apiInputNames
+	apiInputField
+	apiOutputNames
+	apiOutputField
+	streamsDocument
+	streamsNames
+	streamsEntry
+	streamsFieldNames
+	streamsField
+	analyticsDocument
+	analyticsEvents
+	analyticsEventEntry
+	analyticsFieldNames
+	analyticsField
+	surveysDocument
+	surveysNames
+	surveysEntry
 )
 
 // child identifies maps of customer names separately from their declarations.
 func (context apiMapping) child(name string) apiMapping {
 	switch context {
+	case streamsDocument:
+		if name == "streams" {
+			return streamsNames
+		}
+	case streamsNames:
+		return streamsEntry
+	case streamsEntry:
+		if name == "fields" {
+			return streamsFieldNames
+		}
+	case streamsFieldNames:
+		return streamsField
+	case streamsField:
+		if name == "fields" || name == "items" {
+			return streamsFieldNames
+		}
+	case analyticsDocument:
+		if name == "events" {
+			return analyticsEvents
+		}
+	case analyticsEvents:
+		return analyticsEventEntry
+	case analyticsEventEntry:
+		if name == "fields" {
+			return analyticsFieldNames
+		}
+	case analyticsFieldNames:
+		return analyticsField
+	case analyticsField:
+		if name == "fields" || name == "items" {
+			return analyticsFieldNames
+		}
+	case surveysDocument:
+		if name == "surveys" {
+			return surveysNames
+		}
+	case surveysNames:
+		return surveysEntry
 	case apiDocument:
 		if name == "services" {
 			return apiServiceNames
@@ -100,14 +162,23 @@ func (context apiMapping) child(name string) apiMapping {
 	case apiOperationNames:
 		return apiOperation
 	case apiOperation:
-		if name == "input" || name == "output" {
-			return apiFieldNames
+		switch name {
+		case "input":
+			return apiInputNames
+		case "output":
+			return apiOutputNames
 		}
-	case apiFieldNames:
-		return apiField
-	case apiField:
+	case apiInputNames:
+		return apiInputField
+	case apiOutputNames:
+		return apiOutputField
+	case apiInputField:
 		if name == "fields" || name == "items" {
-			return apiFieldNames
+			return apiInputNames
+		}
+	case apiOutputField:
+		if name == "fields" || name == "items" {
+			return apiOutputNames
 		}
 	}
 	return otherMapping
@@ -205,35 +276,214 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 	return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1][:end])}
 }
 
+var (
+	streamYAMLFieldTypes = map[string]bool{
+		"id":        true,
+		"string":    true,
+		"timestamp": true,
+		"object":    true,
+		"list":      true,
+	}
+	analyticsYAMLFieldTypes = map[string]bool{
+		"id":        true,
+		"string":    true,
+		"timestamp": true,
+		"json":      true,
+		"object":    true,
+		"list":      true,
+	}
+)
+
 // walk rejects aliases in any role and unsupported settings in API declarations.
 func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	if node == nil {
 		return
 	}
+	if context == streamsField && node.Kind != yaml.MappingNode {
+		c.refuse(path, "stream field must be a mapping")
+		return
+	}
+	if context == analyticsField && node.Kind != yaml.MappingNode {
+		c.refuse(path, "analytics event field must be a mapping")
+		return
+	}
 	switch node.Kind {
 	case yaml.MappingNode:
+		declaration := context == apiOperation || context == apiInputField || context == apiOutputField
 		if context == apiOperation {
 			c.checkInternalOperation(node, path)
+		}
+		if declaration {
+			c.checkRepeatedClauses(node, path)
+		}
+		if context == streamsFieldNames || context == analyticsFieldNames {
+			next := streamsField
+			kindLabel := "stream"
+			if context == analyticsFieldNames {
+				next = analyticsField
+				kindLabel = "analytics event"
+			}
+			seen := map[string]bool{}
+			for _, entry := range pairs(node) {
+				child := path + "." + entry.name
+				if entry.key.Tag != "!!str" || !lowerSnake.MatchString(entry.name) {
+					c.refuseKey(child, fmt.Sprintf("field name %q must be a lower_snake_case identifier", entry.name), entry.key)
+				}
+				if seen[entry.name] {
+					c.refuseKey(child, fmt.Sprintf("field %q is declared twice", entry.name), entry.key)
+				}
+				seen[entry.name] = true
+				if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+					c.refuseKey(child, kindLabel+" field must be a mapping", entry.key)
+					continue
+				}
+				c.walk(entry.node, child, next)
+			}
+			return
+		}
+		if context == streamsField {
+			c.checkTypedField(node, path, "stream", streamsFieldNames, streamYAMLFieldTypes)
+			return
+		}
+		if context == analyticsField {
+			c.checkTypedField(node, path, "analytics event", analyticsFieldNames, analyticsYAMLFieldTypes)
+			return
 		}
 		for _, entry := range pairs(node) {
 			child := path + "." + entry.name
 			if path == "" {
 				child = entry.name
 			}
+			if context == streamsDocument && entry.name != "streams" {
+				c.refuseKey(child, fmt.Sprintf("unknown top-level key %q in streams file", entry.name), entry.key)
+				continue
+			}
+			if context == streamsEntry {
+				switch entry.name {
+				case "table", "partition_by", "retention_days", "fields":
+				default:
+					c.refuseKey(child, fmt.Sprintf("unknown stream key %q", entry.name), entry.key)
+					continue
+				}
+			}
 			if context == apiOperation && entry.name == "price" {
 				c.refuse(child, operationPriceUnavailableMessage)
 			}
-			if context == apiOperation || context == apiField {
-				c.checkKey(entry.name, child, entry.node)
+			if declaration {
+				c.checkKey(entry.name, child, entry.node, node, context)
 			}
 			c.walk(entry.node, child, context.child(entry.name))
 		}
 	case yaml.SequenceNode:
 		for index, item := range node.Content {
+			// A list of the other roles has no place to write null, so the item
+			// would disappear from the converted list.
+			if c.role != "api" && item.Tag == "!!null" {
+				c.refuse(fmt.Sprintf("%s[%d]", path, index), "a null list item has no .chik form")
+			}
 			c.walk(item, fmt.Sprintf("%s[%d]", path, index), otherMapping)
 		}
 	case yaml.AliasNode:
 		c.refuse(path, "an alias has no .chik form")
+	}
+}
+
+// checkTypedField validates one YAML stream or analytics event field mapping
+// strictly so conversion never drops keys, coerces wrong scalar tags, or
+// invents a type.
+func (c *convertCheck) checkTypedField(
+	node *yaml.Node,
+	path string,
+	kindLabel string,
+	namesContext apiMapping,
+	allowedTypes map[string]bool,
+) {
+	seen := map[string]bool{}
+	var typeName string
+	var typeNode, fieldsNode, itemsNode *yaml.Node
+	for _, entry := range pairs(node) {
+		child := path + "." + entry.name
+		if seen[entry.name] {
+			c.refuseKey(child, entry.name+" is declared twice", entry.key)
+			continue
+		}
+		seen[entry.name] = true
+		switch entry.name {
+		case "type":
+			typeNode = entry.node
+			if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!str" {
+				c.refuseKey(child, kindLabel+" field type must be a string", entry.key)
+				continue
+			}
+			if allowedTypes[entry.node.Value] {
+				typeName = entry.node.Value
+			} else {
+				c.refuseKey(child, fmt.Sprintf("unsupported %s field type %q", kindLabel, entry.node.Value), entry.key)
+			}
+		case "optional", "nullable":
+			if _, ok := yamlBool(entry.node); !ok {
+				c.refuseKey(child, entry.name+" must be true or false", entry.key)
+			}
+		case "fields":
+			fieldsNode = entry.node
+		case "items":
+			itemsNode = entry.node
+		case "one_of":
+			c.refuseKey(child, "one_of is not allowed on "+kindLabel+" fields", entry.key)
+		case "default":
+			c.refuseKey(child, "default is not allowed on "+kindLabel+" fields", entry.key)
+		default:
+			c.refuseKey(child, fmt.Sprintf("unknown %s field key %q", kindLabel, entry.name), entry.key)
+		}
+	}
+	if typeNode == nil {
+		c.refuse(path, kindLabel+" field requires type")
+		return
+	}
+	if typeName == "" {
+		return
+	}
+	switch typeName {
+	case "object":
+		if itemsNode != nil {
+			c.refuse(path+".items", "items is only allowed on list fields")
+		}
+		if fieldsNode == nil || fieldsNode.Kind != yaml.MappingNode || len(fieldsNode.Content) == 0 {
+			c.refuse(path+".fields", "object field requires a non-empty fields mapping")
+		} else {
+			c.walk(fieldsNode, path+".fields", namesContext)
+		}
+	case "list":
+		if fieldsNode != nil {
+			c.refuse(path+".fields", "fields is only allowed on object fields")
+		}
+		if itemsNode == nil || itemsNode.Kind != yaml.MappingNode || len(itemsNode.Content) == 0 {
+			c.refuse(path+".items", "list field requires a non-empty items mapping")
+		} else {
+			c.walk(itemsNode, path+".items", namesContext)
+		}
+	default:
+		if fieldsNode != nil {
+			c.refuse(path+".fields", "fields is only allowed on object fields")
+		}
+		if itemsNode != nil {
+			c.refuse(path+".items", "items is only allowed on list fields")
+		}
+	}
+}
+
+// checkRepeatedClauses refuses a clause written twice. Conversion reads one of
+// the two, so the other would be dropped.
+func (c *convertCheck) checkRepeatedClauses(node *yaml.Node, path string) {
+	seen := map[string]bool{}
+	for _, entry := range pairs(node) {
+		switch entry.name {
+		case "public", "one_of", "default", "optional":
+			if seen[entry.name] {
+				c.refuseKey(path+"."+entry.name, entry.name+" is declared twice", entry.key)
+			}
+			seen[entry.name] = true
+		}
 	}
 }
 
@@ -337,16 +587,106 @@ func (c *convertCheck) checkProjectAI(node *yaml.Node) {
 	}
 }
 
-// checkKey refuses the keys the beta grammar cannot express.
-func (c *convertCheck) checkKey(name, path string, value *yaml.Node) {
+// checkKey refuses the operation and field keys the grammar cannot express.
+// owner is the mapping the key sits on, which for a field's default is where
+// its optional marker lives.
+func (c *convertCheck) checkKey(name, path string, value, owner *yaml.Node, context apiMapping) {
 	switch name {
 	case "one_of":
-		c.refuse(path, "one_of groups have no .chik form yet; keep this declaration in YAML")
+		// A group on an operation names its input fields. A group inside a
+		// list field names the fields of each item, and that has no form yet.
+		if context != apiOperation {
+			c.refuse(path, "a one_of group on a list field's items has no .chik form yet; keep this declaration in YAML")
+		} else if !groupMap(value) {
+			c.refuse(path, "one_of must map group names to lists of input field names")
+		}
 	case "default":
-		c.refuse(path, "an input default has no .chik form yet; keep this declaration in YAML")
-	case "offline", "method", "public":
-		if value.Kind != yaml.ScalarNode || value.Value != "false" || name == "public" {
+		if context != apiInputField {
+			c.refuse(path, "default is allowed only on input fields")
+			break
+		}
+		if !staticLiteral(value) {
+			c.refuse(path, "a default must be a string, null, a list, or a record of those with distinct field names")
+		}
+		if opt, ok := yamlBool(fields(owner)["optional"]); !ok || !opt {
+			c.refuse(path, "default requires optional: true")
+		}
+	case "optional":
+		// The compiler refuses the key whatever its value, so none is dropped.
+		if context == apiOutputField {
+			c.refuse(path, "optional is allowed only on input fields")
+		}
+	case "public":
+		if context != apiOperation {
+			c.refuse(path, "public is allowed only on an operation")
+		} else if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
+			c.refuse(path, "public must be true or false")
+		}
+	case "offline", "method":
+		if value.Kind != yaml.ScalarNode || value.Value != "false" {
 			c.refuse(path, name+" has no .chik form yet; keep this declaration in YAML")
 		}
 	}
+}
+
+// groupMap reports whether a one_of value maps group names to lists of
+// names. The compiler decides what the names must refer to.
+func groupMap(node *yaml.Node) bool {
+	if node.Kind != yaml.MappingNode || len(node.Content) == 0 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, group := range pairs(node) {
+		if !distinctName(group.key, seen) || group.node.Kind != yaml.SequenceNode || len(group.node.Content) == 0 {
+			return false
+		}
+		for _, member := range group.node.Content {
+			if !isName(member) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// isName reports whether a YAML scalar can be written as a bare .chik name.
+// Any other text would be read as more than one name once converted.
+func isName(node *yaml.Node) bool {
+	return node.Kind == yaml.ScalarNode && node.Tag == "!!str" && bareName.MatchString(node.Value)
+}
+
+// distinctName is isName for a mapping key that has not appeared before.
+func distinctName(key *yaml.Node, seen map[string]bool) bool {
+	if !isName(key) || seen[key.Value] {
+		return false
+	}
+	seen[key.Value] = true
+	return true
+}
+
+var bareName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// staticLiteral reports whether a default is one the grammar can write: a
+// string, null, a list, or a record, with a literal inside each.
+func staticLiteral(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.ScalarNode:
+		return node.Tag == "!!str" || node.Tag == "!!null"
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if !staticLiteral(item) {
+				return false
+			}
+		}
+		return true
+	case yaml.MappingNode:
+		seen := map[string]bool{}
+		for _, entry := range pairs(node) {
+			if !distinctName(entry.key, seen) || !staticLiteral(entry.node) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }

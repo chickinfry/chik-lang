@@ -9,7 +9,10 @@
 
 (string) @string
 (number) @number
-(boolean) @constant.builtin
+[
+  (boolean)
+  "null"
+] @constant.builtin
 
 [
   "types"
@@ -19,12 +22,16 @@
   "union"
   "public"
   "internal"
+  "one_of"
   "at"
   "project"
   "database"
   "auth"
   "clients"
   "jobs"
+  "streams"
+  "analytics"
+  "surveys"
   "map"
   "Page"
 ] @keyword
@@ -41,6 +48,12 @@
 (type_declaration name: (identifier) @type)
 (variant name: (identifier) @constant)
 (service name: (identifier) @type)
+(stream name: (identifier) @type)
+(analytics_collection "collection" @property)
+(analytics_events "events" @property)
+(analytics_event name: (identifier) @type)
+(survey name: (identifier) @type)
+(stream_fields "fields" @property)
 
 (operation name: (identifier) @function)
 (route name: (identifier) @function)

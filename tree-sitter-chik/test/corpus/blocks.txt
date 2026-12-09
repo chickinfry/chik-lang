@@ -241,3 +241,343 @@ services {
         (record
           (field_list
             (field name: (identifier) type: (primitive_type))))))))
+
+==================
+public operations
+==================
+
+services {
+  posts {
+    operations {
+      public get(id: id) -> { post: Post };
+      internal digest(topic_name: string) -> {};
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter name: (identifier) type: (primitive_type)))
+        (record
+          (field_list
+            (field name: (identifier) type: (identifier)))))
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter name: (identifier) type: (primitive_type)))
+        (record)))))
+
+==================
+input default literals
+==================
+
+services {
+  posts {
+    operations {
+      create(title: string optional = "Untitled", tags: { id: id }[] optional = [], meta: { note: string } optional = { note: "n" }, at: timestamp? optional = null) -> { id: id };
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal (string))))
+          (parameter
+            name: (identifier)
+            type: (type_list
+              element: (record
+                (field_list
+                  (field name: (identifier) type: (primitive_type)))))
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal (literal_list))))
+          (parameter
+            name: (identifier)
+            type: (record
+              (field_list
+                (field name: (identifier) type: (primitive_type))))
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal (literal_record
+                (literal_field_list
+                  (literal_field
+                    name: (identifier)
+                    value: (literal (string))))))))
+          (parameter
+            name: (identifier)
+            type: (type_nullable
+              inner: (primitive_type))
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal))))
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))
+
+==================
+one_of groups
+==================
+
+services {
+  posts {
+    operations {
+      pick(contract: string optional, id: id optional, note: string optional) one_of(target: [contract, id], kind: [id, note]) -> { ok: string };
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier)))
+        (one_of_clause
+          (one_of_group
+            name: (identifier)
+            member: (identifier)
+            member: (identifier))
+          (one_of_group
+            name: (identifier)
+            member: (identifier)
+            member: (identifier)))
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))
+
+================================================================================
+An operation named public, with and without the public prefix
+================================================================================
+
+services {
+  s {
+    operations {
+      public() -> { id: id }
+      public public() -> { id: id }
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type)))))
+      (operation
+        name: (identifier)
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))
+
+================================================================================
+streams block with inline and named record fields
+================================================================================
+
+types {
+  Customer = { email: string, tier: string? optional }
+}
+
+streams {
+  orders {
+    table: "order_events"
+    partition_by: ["organization_id", "event_date"]
+    retention_days: 90
+    fields: {
+      order_id: id,
+      note: string? optional,
+      customer: Customer,
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (types_block
+    (type_declaration
+      name: (identifier)
+      (record
+        (field_list
+          (field name: (identifier) type: (primitive_type))
+          (field
+            name: (identifier)
+            type: (type_nullable inner: (primitive_type))
+            optional: (optional_modifier))))))
+  (streams_block
+    (stream
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry
+        name: (identifier)
+        value: (config_value (config_list (config_value (string)) (config_value (string)))))
+      (config_entry name: (identifier) value: (config_value (number)))
+      (stream_fields
+        type: (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))
+            (field
+              name: (identifier)
+              type: (type_nullable inner: (primitive_type))
+              optional: (optional_modifier))
+            (field name: (identifier) type: (identifier))))))))
+
+================================================================================
+record fields named fields and streams
+================================================================================
+
+streams {
+  orders {
+    retention_days: 30
+    fields: {
+      fields: string,
+      streams: string,
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (streams_block
+    (stream
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (number)))
+      (stream_fields
+        type: (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))
+            (field name: (identifier) type: (primitive_type))))))))
+
+================================================================================
+analytics block with collection policy and typed event fields
+================================================================================
+
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+        note: string? optional,
+      }
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (analytics_block
+    (analytics_collection
+      (config_entry name: (identifier) value: (config_value (boolean)))
+      (config_entry name: (identifier) value: (config_value (string))))
+    (analytics_events
+      (analytics_event
+        name: (identifier)
+        (config_entry
+          name: (identifier)
+          value: (config_value (config_list (config_value (string)))))
+        (stream_fields
+          type: (record
+            (field_list
+              (field name: (identifier) type: (primitive_type))
+              (field name: (identifier) type: (primitive_type))
+              (field
+                name: (identifier)
+                type: (type_nullable inner: (primitive_type))
+                optional: (optional_modifier)))))))))
+
+================================================================================
+surveys block with score and choice surveys
+================================================================================
+
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+  first_visit {
+    type: "choice"
+    question: "How did you first hear about us?"
+    choices: ["Friend", "Search", "Other"]
+    show_after: "workspace_created"
+    once: true
+    stop_after: 500
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (surveys_block
+    (survey
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry
+        name: (identifier)
+        value: (config_value (config_list (config_value (string)) (config_value (string)))))
+      (config_entry name: (identifier) value: (config_value (number)))
+      (config_entry name: (identifier) value: (config_value (boolean)))
+      (config_entry name: (identifier) value: (config_value (number))))
+    (survey
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry
+        name: (identifier)
+        value: (config_value (config_list (config_value (string)) (config_value (string)) (config_value (string)))))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (boolean)))
+      (config_entry name: (identifier) value: (config_value (number))))))

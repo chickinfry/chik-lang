@@ -38,6 +38,12 @@ func ToYAML(file *File) ([]byte, error) {
 			err = renderAuth(file, &out, block)
 		case NodeJobsBlock:
 			err = renderJobs(file, &out, block)
+		case NodeStreamsBlock:
+			err = renderStreams(file, &out, block, types)
+		case NodeAnalyticsBlock:
+			err = renderAnalytics(file, &out, block, types)
+		case NodeSurveysBlock:
+			err = renderSurveys(file, &out, block)
 		default:
 			return nil, fmt.Errorf("%s: no YAML form", block.Kind)
 		}
@@ -375,7 +381,8 @@ func blockYAML(out *strings.Builder, level int, entry *Node) {
 }
 
 // inlineOf renders an entry's value as one YAML flow mapping, which is the
-// shape the compiler reads for a column, key, index, or check.
+// shape the compiler reads for a column, key, index, or check. A list is
+// rendered item by item, because the predicates under all or any are records.
 func inlineOf(node *Node) string {
 	if node == nil {
 		return "{}"
@@ -387,7 +394,11 @@ func inlineOf(node *Node) string {
 	}
 	switch value.Kind {
 	case NodeTypeList:
-		return listOf(value)
+		items := make([]string, 0, len(value.Children))
+		for _, item := range value.Children {
+			items = append(items, inlineOf(item))
+		}
+		return "[" + strings.Join(items, ", ") + "]"
 	case NodeTypeRecord:
 		var parts []string
 		for _, field := range value.Children {
@@ -424,6 +435,9 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 			if operation.Internal {
 				out.WriteString("        internal: true\n")
 			}
+			if operation.Public {
+				out.WriteString("        public: true\n")
+			}
 			// Every parameter belongs to one input mapping. Opening it per
 			// parameter would repeat the key, which YAML rejects.
 			inputOpen := false
@@ -434,11 +448,23 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 						out.WriteString("        input:\n")
 						inputOpen = true
 					}
-					value, err := typeYAML(file, fullType(part), types)
+					value, err := fieldYAML(file, part, types)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(out, "          %s: %s\n", part.Name, withOptional(value, part.Optional))
+					fmt.Fprintf(out, "          %s: %s\n", part.Name, value)
+				case NodeOperationOneOf:
+					// A group belongs to the operation, beside its input.
+					out.WriteString("        one_of:\n")
+					for _, group := range part.Children {
+						var members []string
+						for _, token := range group.Tokens {
+							// Quoted, so a field named like a YAML word such as null
+							// stays a name.
+							members = append(members, fmt.Sprintf("%q", token.Text))
+						}
+						fmt.Fprintf(out, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
+					}
 				case NodeOperationPrice:
 					return &Error{Diagnostics: []Diagnostic{operationPriceUnavailable(part, file.Path)},
 						Sources: map[string]string{file.Path: file.Source}}
@@ -448,11 +474,11 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 					}
 					out.WriteString("        output:\n")
 					for _, field := range part.Children {
-						value, err := typeYAML(file, fullType(field), types)
+						value, err := fieldYAML(file, field, types)
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(out, "          %s: %s\n", field.Name, withOptional(value, field.Optional))
+						fmt.Fprintf(out, "          %s: %s\n", field.Name, value)
 					}
 				}
 			}
@@ -503,6 +529,70 @@ func withOptional(metadata string, optional bool) string {
 	return strings.TrimSuffix(metadata, "}") + ", optional: true}"
 }
 
+// fieldYAML renders a field's metadata: its type, then the optional marker,
+// then the default.
+func fieldYAML(file *File, field *Node, types map[string]*Node) (string, error) {
+	value, err := typeYAML(file, fullType(field), types)
+	if err != nil {
+		return "", err
+	}
+	if field.Default == nil {
+		return withOptional(value, field.Optional), nil
+	}
+	literal, err := literalYAML(file, field.Default)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(withOptional(value, field.Optional), "}") + ", default: " + literal + "}", nil
+}
+
+// literalYAML renders a default literal as the YAML the compiler reads.
+func literalYAML(file *File, node *Node) (string, error) {
+	if node.Kind != NodeDefaultLiteral || len(node.Children) != 1 {
+		return "", typeError(file, node, "a default is a string, null, a list, or a record of those")
+	}
+	return valueYAML(file, node.Children[0])
+}
+
+// valueYAML renders one literal value: a quoted string, null, a list, or a
+// record.
+func valueYAML(file *File, node *Node) (string, error) {
+	switch {
+	case node.Kind == NodeTypeRef && len(node.Tokens) == 1:
+		if node.Tokens[0].Kind == String {
+			return fmt.Sprintf("%q", node.Tokens[0].Text), nil
+		}
+		if node.Tokens[0].Kind == Ident && node.Tokens[0].Text == "null" {
+			return "null", nil
+		}
+	case node.Kind == NodeTypeList:
+		var items []string
+		for _, item := range node.Children {
+			value, err := valueYAML(file, item)
+			if err != nil {
+				return "", err
+			}
+			items = append(items, value)
+		}
+		return "[" + strings.Join(items, ", ") + "]", nil
+	case node.Kind == NodeTypeRecord && node.Name == "":
+		var entries []string
+		for _, entry := range node.Children {
+			if len(entry.Children) != 1 {
+				return "", typeError(file, entry, "a default is a string, null, a list, or a record of those")
+			}
+			value, err := valueYAML(file, entry.Children[0])
+			if err != nil {
+				return "", err
+			}
+			// Quoted for the same reason as a string value: null is a name here.
+			entries = append(entries, fmt.Sprintf("%q: %s", entry.Name, value))
+		}
+		return "{" + strings.Join(entries, ", ") + "}", nil
+	}
+	return "", typeError(file, node, "a default is a string, null, a list, or a record of those")
+}
+
 // typeYAML renders a type expression as YAML field metadata.
 func typeYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 	if node == nil {
@@ -530,29 +620,30 @@ func typeYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 // record, expanded in place when the element names a declared type.
 func listYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 	element := innerType(node)
-	if element != nil && element.Kind == NodeTypeRef {
-		if declared := types[element.Name]; declared != nil {
-			element = innerType(declared)
-		}
-	}
-	if element == nil || element.Kind != NodeTypeRecord {
+	record := resolveRecordType(element, types)
+	if record == nil {
 		name := "this element"
 		if element != nil && element.Name != "" {
 			name = element.Name
 		}
 		return "", typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", name))
 	}
-	return recordYAML(file, element, types, "list", "items")
+	return recordYAML(file, record, types, "list", "items")
 }
 
 func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string) (string, error) {
 	parts := make([]string, 0, len(record.Children))
+	seen := map[string]bool{}
 	for _, field := range record.Children {
-		value, err := typeYAML(file, fullType(field), types)
+		if seen[field.Name] {
+			return "", entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
+		}
+		seen[field.Name] = true
+		value, err := fieldYAML(file, field, types)
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s", field.Name, withOptional(value, field.Optional)))
+		parts = append(parts, fmt.Sprintf("%s: %s", field.Name, value))
 	}
 	return fmt.Sprintf("{type: %s, %s: {%s}}", kind, key, strings.Join(parts, ", ")), nil
 }
@@ -596,6 +687,179 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 			continue
 		}
 		return unknownEntry(file, entry)
+	}
+	return nil
+}
+
+// resolveRecordType follows named type references (including aliases) until it
+// reaches a record node, stopping on a cycle or an unknown/non-record type.
+func resolveRecordType(node *Node, types map[string]*Node) *Node {
+	visited := map[string]bool{}
+	for node != nil && node.Kind == NodeTypeRef {
+		if visited[node.Name] {
+			return nil
+		}
+		visited[node.Name] = true
+		declared := types[node.Name]
+		if declared == nil {
+			return nil
+		}
+		node = fullType(declared)
+	}
+	if node == nil || node.Kind != NodeTypeRecord {
+		return nil
+	}
+	return node
+}
+
+func renderStreams(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
+	if diags := checkStreams(file, types, true); len(diags) != 0 {
+		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
+	}
+	if len(block.Children) == 0 {
+		out.WriteString("streams: {}\n")
+		return nil
+	}
+	out.WriteString("streams:\n")
+	for _, stream := range block.Children {
+		fmt.Fprintf(out, "  %q:\n", stream.Name)
+		for _, entry := range stream.Children {
+			switch entry.Name {
+			case "table":
+				value := child(entry, 0)
+				fmt.Fprintf(out, "    table: %q\n", value.Tokens[0].Text)
+			case "partition_by":
+				list := child(entry, 0)
+				items := make([]string, 0, len(list.Children))
+				for _, item := range list.Children {
+					items = append(items, fmt.Sprintf("%q", item.Tokens[0].Text))
+				}
+				fmt.Fprintf(out, "    partition_by: [%s]\n", strings.Join(items, ", "))
+			case "retention_days":
+				value := child(entry, 0)
+				days, _ := strconv.Atoi(value.Tokens[0].Text)
+				fmt.Fprintf(out, "    retention_days: %d\n", days)
+			case "fields":
+				record := resolveRecordType(fullType(entry), types)
+				out.WriteString("    fields:\n")
+				for _, field := range record.Children {
+					value, err := fieldYAML(file, field, types)
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
+	if diags := checkAnalytics(file, types, true); len(diags) != 0 {
+		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
+	}
+	var collectionSection, eventsSection *Node
+	for _, section := range block.Children {
+		switch section.Name {
+		case "collection":
+			collectionSection = section
+		case "events":
+			eventsSection = section
+		}
+	}
+	if collectionSection != nil {
+		if len(collectionSection.Children) == 0 {
+			out.WriteString("collection: {}\n")
+		} else {
+			out.WriteString("collection:\n")
+			for _, entry := range collectionSection.Children {
+				switch entry.Name {
+				case "events":
+					v, _ := boolValue(child(entry, 0))
+					fmt.Fprintf(out, "  events: %t\n", v)
+				case "consent":
+					v, _ := stringValue(child(entry, 0))
+					fmt.Fprintf(out, "  consent: %q\n", v)
+				}
+			}
+		}
+	}
+	if eventsSection == nil {
+		if collectionSection == nil {
+			out.WriteString("events: {}\n")
+		}
+		return nil
+	}
+	if len(eventsSection.Children) == 0 {
+		out.WriteString("events: {}\n")
+		return nil
+	}
+	out.WriteString("events:\n")
+	for _, event := range eventsSection.Children {
+		fmt.Fprintf(out, "  %q:\n", event.Name)
+		for _, entry := range event.Children {
+			switch entry.Name {
+			case "from":
+				items, _ := stringListValues(child(entry, 0))
+				quoted := make([]string, 0, len(items))
+				for _, item := range items {
+					quoted = append(quoted, fmt.Sprintf("%q", item))
+				}
+				fmt.Fprintf(out, "    from: [%s]\n", strings.Join(quoted, ", "))
+			case "fields":
+				record := resolveRecordType(fullType(entry), types)
+				out.WriteString("    fields:\n")
+				for _, field := range record.Children {
+					value, err := fieldYAML(file, field, types)
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func renderSurveys(file *File, out *strings.Builder, block *Node) error {
+	if diags := checkSurveys(file); len(diags) != 0 {
+		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
+	}
+	if len(block.Children) == 0 {
+		out.WriteString("surveys: {}\n")
+		return nil
+	}
+	out.WriteString("surveys:\n")
+	for _, survey := range block.Children {
+		fmt.Fprintf(out, "  %q:\n", survey.Name)
+		for _, entry := range survey.Children {
+			switch entry.Name {
+			case "type", "question", "show_after":
+				v, _ := stringValue(child(entry, 0))
+				fmt.Fprintf(out, "    %s: %q\n", entry.Name, v)
+			case "labels":
+				items, _ := stringListValues(child(entry, 0))
+				fmt.Fprintf(out, "    labels: [%q, %q]\n", items[0], items[1])
+			case "choices":
+				items, _ := stringListValues(child(entry, 0))
+				quoted := make([]string, 0, len(items))
+				for _, item := range items {
+					quoted = append(quoted, fmt.Sprintf("%q", item))
+				}
+				fmt.Fprintf(out, "    choices: [%s]\n", strings.Join(quoted, ", "))
+			case "share":
+				n, _ := intValue(child(entry, 0))
+				fmt.Fprintf(out, "    share: %d\n", n)
+			case "once":
+				v, _ := boolValue(child(entry, 0))
+				fmt.Fprintf(out, "    once: %t\n", v)
+			case "stop_after":
+				n, _ := intValue(child(entry, 0))
+				fmt.Fprintf(out, "    stop_after: %d\n", n)
+			}
+		}
 	}
 	return nil
 }
