@@ -6,7 +6,7 @@ draft and a later decision disagree, the decision wins and this page records it.
 
 ## Files
 
-A project declares up to six role files under `chik/`:
+A project declares up to eight role files under `chik/`:
 
 | File | Declares |
 | --- | --- |
@@ -16,6 +16,8 @@ A project declares up to six role files under `chik/`:
 | `project.chik` | Project name, generation targets, storage, named KV stores, named AI connections, vault, realtime, and the control-plane key. |
 | `clients.chik` | Named client applications. |
 | `streams.chik` | Event streams and their target tables. |
+| `analytics.chik` | Analytics events and their payload fields. |
+| `surveys.chik` | In-product surveys and their delivery rules. |
 
 Every file is UTF-8. A file may use either line ending, and a formatter
 normalizes to LF.
@@ -190,7 +192,7 @@ authentication. In a project without authentication, `public` is an error.
 `public`, as one may be named `internal`.
 
 Names: type names are `UpperCamelCase`. Service, operation, field, route,
-stream, and union tag names are `lower_snake_case`.
+stream, analytics event, survey, and union tag names are `lower_snake_case`.
 
 ### Input groups
 
@@ -311,6 +313,107 @@ and optional `table` and `partition_by` settings.
   `prototype`.
 - A `types` block may appear in the same file to define named records
   referenced by `fields`.
+
+## Analytics
+
+```ebnf
+analytics_file     = [types], analytics ;
+analytics          = "analytics", "{", {collection_section | events_section}, "}" ;
+collection_section = "collection", "{", {collection_entry, [semi]}, "}" ;
+collection_entry   = "events", ":", boolean
+                   | "consent", ":", string ;
+events_section     = "events", "{", {analytics_event}, "}" ;
+analytics_event    = name, "{", {event_entry, [semi]}, "}" ;
+event_entry        = "from", ":", "[", string, {",", string}, [","], "]"
+                   | "fields", ":", (record | TypeName) ;
+```
+
+```text
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+        note: string? optional,
+      }
+    }
+  }
+}
+```
+
+`analytics` declares optional collection policy (`collection`) and named product
+analytics events (`events`) in `chik/analytics.chik`. The `collection` and
+`events` sections may appear in either order, each at most once. Event
+collection defaults to disabled (`events: false`, `consent: "required"`). Each
+event name is `lower_snake_case` and unique within the `events` block.
+
+| Section / Key | Value | Meaning |
+| --- | --- | --- |
+| `collection.events` | boolean | Enables or disables analytics event capture (default `false`). |
+| `collection.consent` | `"required"` or `"granted"` | Consent policy reported to clients (default `"required"`). |
+| `events.<name>.from` | non-empty list of strings | Allowed emission origins (such as `"server"` or a named client app). |
+| `events.<name>.fields` | inline `record` or `TypeName` | Optional event payload fields supporting `id`, `string`, `timestamp`, `json`, nested records `{ ... }`, and lists `{ ... }[]`, with `?` (nullable) and `optional`. Default values (`= ...`) and `one_of` groups are not allowed. |
+
+A `types` block may appear in the same file to define named records referenced
+by `fields`.
+
+## Surveys
+
+```ebnf
+surveys_file = surveys ;
+surveys      = "surveys", "{", {survey}, "}" ;
+survey       = name, "{", {survey_entry, [semi]}, "}" ;
+survey_entry = "type", ":", string
+             | "question", ":", string
+             | "show_after", ":", string
+             | "labels", ":", "[", string, ",", string, [","], "]"
+             | "choices", ":", "[", string, {",", string}, [","], "]"
+             | "share", ":", number
+             | "once", ":", boolean
+             | "stop_after", ":", number ;
+```
+
+```text
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+  first_visit {
+    type: "choice"
+    question: "How did you first hear about us?"
+    choices: ["Friend or colleague", "Search", "Other"]
+    show_after: "workspace_created"
+    once: true
+    stop_after: 500
+  }
+}
+```
+
+`surveys` declares named in-product surveys in `chik/surveys.chik`. Each survey
+name is `lower_snake_case` and unique within the `surveys` block.
+
+| Key | Value | Meaning |
+| --- | --- | --- |
+| `type` | `"score"`, `"choice"`, or `"text"` | Answer shape (`0`–`10` numeric scale, single choice from `choices`, or free text). |
+| `question` | string | Prompt text displayed to the respondent. |
+| `show_after` | string | Required name of the analytics event that makes the survey eligible. Cross-file resolution against `chik/analytics.chik` is validated by the project compiler (LSP resolves go-to-definition within the same `chik/` directory). |
+| `labels` | two strings | Optional lower and upper endpoint labels for `type: "score"` surveys. |
+| `choices` | non-empty list of strings | Required answer choices for `type: "choice"` surveys. |
+| `share` | integer `0` to `100` | Optional percentage of eligible respondents sampled into the survey (default `100`). |
+| `once` | boolean | Optional per-person ask-once flag (`true` by default). |
+| `stop_after` | integer `>= 1` | Optional target answer count after which the survey stops showing. |
 
 ## Overlap
 

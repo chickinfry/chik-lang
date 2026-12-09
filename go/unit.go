@@ -20,6 +20,10 @@ func RoleForPath(path string) string {
 		return "schema"
 	case path == "streams", hasPrefix(path, "streams."):
 		return "streams"
+	case path == "events", hasPrefix(path, "events."), path == "collection", hasPrefix(path, "collection."), path == "analytics", hasPrefix(path, "analytics."):
+		return "analytics"
+	case path == "surveys", hasPrefix(path, "surveys."):
+		return "surveys"
 	}
 	return ""
 }

@@ -1,0 +1,546 @@
+package chiklang
+
+import (
+	"reflect"
+	"strings"
+	"testing"
+
+	"go.yaml.in/yaml/v3"
+)
+
+func TestParseAndRenderAnalyticsAndSurveys(t *testing.T) {
+	analyticsSrc := `types {
+  OrderMeta = { sku: string, note: string? optional }
+}
+
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server", "web"]
+      fields: {
+        order_id: id,
+        meta: OrderMeta,
+      }
+    }
+  }
+}
+`
+	file := Parse("chik/analytics.chik", analyticsSrc)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("unexpected analytics diagnostics: %+v", file.Diagnostics)
+	}
+	if diags := Check(file); len(diags) != 0 {
+		t.Fatalf("unexpected analytics check diagnostics: %+v", diags)
+	}
+	out, err := ToYAML(file)
+	if err != nil {
+		t.Fatalf("ToYAML analytics failed: %v", err)
+	}
+	var parsed map[string]any
+	if err := yaml.Unmarshal(out, &parsed); err != nil {
+		t.Fatalf("rendered analytics YAML invalid: %v\n%s", err, out)
+	}
+	collection, _ := parsed["collection"].(map[string]any)
+	if collection["events"] != true || collection["consent"] != "required" {
+		t.Fatalf("unexpected collection: %+v", collection)
+	}
+	events, _ := parsed["events"].(map[string]any)
+	orderPaid, _ := events["order_paid"].(map[string]any)
+	fields, _ := orderPaid["fields"].(map[string]any)
+	if _, ok := fields["order_id"]; !ok {
+		t.Fatalf("missing order_id field in %s", out)
+	}
+	if _, ok := fields["meta"]; !ok {
+		t.Fatalf("missing expanded meta field in %s", out)
+	}
+
+	surveysSrc := `surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+  first_visit {
+    type: "choice"
+    question: "How did you first hear about us?"
+    choices: ["Friend or colleague", "Search", "Other"]
+    show_after: "workspace_created"
+    once: false
+    stop_after: 100
+  }
+}
+`
+	sFile := Parse("chik/surveys.chik", surveysSrc)
+	if len(sFile.Diagnostics) != 0 {
+		t.Fatalf("unexpected surveys diagnostics: %+v", sFile.Diagnostics)
+	}
+	if diags := Check(sFile); len(diags) != 0 {
+		t.Fatalf("unexpected surveys check diagnostics: %+v", diags)
+	}
+	sOut, err := ToYAML(sFile)
+	if err != nil {
+		t.Fatalf("ToYAML surveys failed: %v", err)
+	}
+	var sParsed map[string]any
+	if err := yaml.Unmarshal(sOut, &sParsed); err != nil {
+		t.Fatalf("rendered surveys YAML invalid: %v\n%s", err, sOut)
+	}
+	surveysMap, _ := sParsed["surveys"].(map[string]any)
+	if len(surveysMap) != 2 {
+		t.Fatalf("expected 2 surveys, got %d:\n%s", len(surveysMap), sOut)
+	}
+}
+
+func TestIncompleteBlocksNeverHangParser(t *testing.T) {
+	cases := []struct {
+		name   string
+		path   string
+		source string
+	}{
+		{name: "bare survey name", path: "chik/surveys.chik", source: "surveys {\n  nps\n}\n"},
+		{name: "bare setting in survey", path: "chik/surveys.chik", source: "surveys {\n  nps {\n    question\n  }\n}\n"},
+		{name: "bare analytics section", path: "chik/analytics.chik", source: "analytics {\n  events\n}\n"},
+		{name: "bare event name", path: "chik/analytics.chik", source: "analytics {\n  events {\n    order_paid\n  }\n}\n"},
+		{name: "bare collection setting", path: "chik/analytics.chik", source: "analytics {\n  collection {\n    events\n  }\n}\n"},
+		{name: "bare schema ident", path: "chik/schema.chik", source: "database {\n  tables\n}\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse(tc.path, tc.source)
+			if len(file.Diagnostics) == 0 {
+				t.Fatalf("expected parse diagnostic for incomplete input %q", tc.source)
+			}
+		})
+	}
+}
+
+func TestAllowEmptyOptionalAnalyticsAndSurveysFiles(t *testing.T) {
+	for _, path := range []string{"chik/analytics.chik", "chik/surveys.chik"} {
+		file := Parse(path, "// Notes only\n")
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("%s: expected empty comment-only file to parse cleanly, got %+v", path, file.Diagnostics)
+		}
+	}
+}
+
+func TestCheckAnalyticsAndSurveysDiagnostics(t *testing.T) {
+	cases := []struct {
+		name     string
+		path     string
+		source   string
+		wantCode string
+	}{
+		{
+			name:     "duplicate survey name",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  a { type: \"text\" question: \"Q1\" show_after: \"e\" }\n  a { type: \"text\" question: \"Q2\" show_after: \"e\" }\n}\n",
+			wantCode: CodeDuplicateName,
+		},
+		{
+			name:     "non-snake survey name",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  BadName { type: \"text\" question: \"Q\" show_after: \"e\" }\n}\n",
+			wantCode: CodeInvalidName,
+		},
+		{
+			name:     "invalid survey type",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"bogus\" question: \"Q\" show_after: \"e\" }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "share above 100",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" share: 500 }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "share float rejected",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" share: 1.5 }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "stop_after negative rejected",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" stop_after: -1 }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "once string rejected",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" once: \"yes\" }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "empty survey missing required keys",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps {}\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "choice survey missing choices",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"choice\" question: \"Q\" show_after: \"e\" }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "analytics event missing from",
+			path:     "chik/analytics.chik",
+			source:   "analytics {\n  events {\n    order_paid {}\n  }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "stream missing retention_days checked in Check",
+			path:     "chik/streams.chik",
+			source:   "streams {\n  orders {\n    fields: { order_id: id }\n  }\n}\n",
+			wantCode: CodeExpectedName,
+		},
+		{
+			name:     "unknown field type in analytics event",
+			path:     "chik/analytics.chik",
+			source:   "analytics {\n  events {\n    order_paid {\n      from: [\"server\"]\n      fields: { item: MissingType }\n    }\n  }\n}\n",
+			wantCode: CodeUnknownType,
+		},
+		{
+			name:     "non-snake analytics event name",
+			path:     "chik/analytics.chik",
+			source:   "analytics {\n  events {\n    BadEvent { from: [\"server\"] }\n  }\n}\n",
+			wantCode: CodeInvalidName,
+		},
+		{
+			name:     "invalid collection consent",
+			path:     "chik/analytics.chik",
+			source:   "analytics {\n  collection {\n    events: true\n    consent: \"always\"\n  }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse(tc.path, tc.source)
+			diags := file.Diagnostics
+			found := false
+			for _, d := range diags {
+				if d.Code == tc.wantCode {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected diagnostic %s, got %+v", tc.wantCode, diags)
+			}
+		})
+	}
+}
+
+func TestToYAMLRejectsMalformedAnalyticsAndSurveys(t *testing.T) {
+	cases := []struct {
+		name   string
+		path   string
+		source string
+	}{
+		{
+			name:   "non-scalar in from list",
+			path:   "chik/analytics.chik",
+			source: "analytics {\n  events {\n    e { from: [\"server\", { a: \"b\" }] }\n  }\n}\n",
+		},
+		{
+			name:   "non-scalar in survey choices",
+			path:   "chik/surveys.chik",
+			source: "surveys {\n  s { type: \"choice\" question: \"Q\" show_after: \"e\" choices: [\"a\", { x: \"y\" }] }\n}\n",
+		},
+		{
+			name:   "nested value in question",
+			path:   "chik/surveys.chik",
+			source: "surveys {\n  s { type: \"text\" question: { a: \"b\" } show_after: \"e\" }\n}\n",
+		},
+		{
+			name:   "unknown survey key",
+			path:   "chik/surveys.chik",
+			source: "surveys {\n  s { type: \"text\" question: \"Q\" show_after: \"e\" bogus: 1 }\n}\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse(tc.path, tc.source)
+			if _, err := ToYAML(file); err == nil {
+				t.Fatalf("expected ToYAML error for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestConvertAnalyticsAndSurveysStrictAndRoundTrip(t *testing.T) {
+	roundTrips := []struct {
+		role string
+		yaml string
+	}{
+		{
+			role: "analytics",
+			yaml: "collection:\n  events: True\n  consent: required\n",
+		},
+		{
+			role: "surveys",
+			yaml: "surveys:\n  quick:\n    type: text\n    question: \"Any thoughts?\"\n    show_after: order_paid\n    once: FALSE\n",
+		},
+		{
+			role: "analytics",
+			yaml: "collection:\n  events: true\n  consent: required\nevents:\n  order_paid:\n    from: [server, web]\n    fields:\n      order_id: {type: id}\n      plan: {type: string}\n      note: {type: string, nullable: true, optional: true}\n",
+		},
+		{
+			role: "surveys",
+			yaml: "surveys:\n  referral_score:\n    type: score\n    question: \"How likely are you to recommend this product?\"\n    show_after: order_paid\n    labels: [\"Not likely\", \"Very likely\"]\n    share: 25\n    once: true\n    stop_after: 500\n",
+		},
+	}
+	for _, tc := range roundTrips {
+		t.Run("roundtrip/"+tc.role, func(t *testing.T) {
+			converted, diags := Convert(tc.role, []byte(tc.yaml))
+			if len(diags) != 0 {
+				t.Fatalf("Convert(%s) diagnostics: %+v", tc.role, diags)
+			}
+			file := Parse("chik/"+tc.role+".chik", converted)
+			if len(file.Diagnostics) != 0 {
+				t.Fatalf("Parse(%s) diagnostics: %+v\n%s", tc.role, file.Diagnostics, converted)
+			}
+			if checkDiags := Check(file); len(checkDiags) != 0 {
+				t.Fatalf("Check(%s) diagnostics: %+v", tc.role, checkDiags)
+			}
+			rendered, err := ToYAML(file)
+			if err != nil {
+				t.Fatalf("ToYAML(%s) failed: %v", tc.role, err)
+			}
+			var want, got any
+			if err := yaml.Unmarshal([]byte(tc.yaml), &want); err != nil {
+				t.Fatal(err)
+			}
+			if err := yaml.Unmarshal(rendered, &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(want, got) {
+				t.Fatalf("YAML round-trip mismatch:\nwant: %#v\ngot:  %#v\nrendered:\n%s", want, got, rendered)
+			}
+		})
+	}
+
+	refusals := []struct {
+		name string
+		role string
+		yaml string
+	}{
+		{name: "analytics extra top-level key", role: "analytics", yaml: "version: 1\nevents:\n  order_paid:\n    from: [server]\n"},
+		{name: "surveys extra top-level key", role: "surveys", yaml: "version: 2\nsurveys:\n  nps:\n    type: score\n"},
+		{name: "analytics unknown event key", role: "analytics", yaml: "events:\n  order_paid:\n    description: hi\n"},
+		{name: "analytics from not list", role: "analytics", yaml: "events:\n  order_paid:\n    from: server\n"},
+		{name: "analytics non-mapping event", role: "analytics", yaml: "events:\n  order_paid: bad\n"},
+		{name: "surveys unknown key", role: "surveys", yaml: "surveys:\n  nps:\n    bogus: 1\n"},
+		{name: "surveys choices map", role: "surveys", yaml: "surveys:\n  nps:\n    type: choice\n    choices: {x: 1}\n"},
+		{name: "surveys non-mapping entry", role: "surveys", yaml: "surveys:\n  nps: [1, 2]\n"},
+		{name: "surveys null show_after", role: "surveys", yaml: "surveys:\n  nps:\n    type: text\n    show_after:\n"},
+		{name: "surveys empty missing required", role: "surveys", yaml: "surveys:\n  nps: {}\n"},
+		{name: "surveys choice missing choices", role: "surveys", yaml: "surveys:\n  nps:\n    type: choice\n    question: \"Q\"\n    show_after: order_paid\n"},
+		{name: "analytics event missing from", role: "analytics", yaml: "events:\n  order_paid: {}\n"},
+		{name: "streams duplicate retention_days", role: "streams", yaml: "streams:\n  orders:\n    retention_days: 9\n    retention_days: 10\n    fields:\n      order_id: {type: id}\n"},
+		{name: "streams zero retention_days", role: "streams", yaml: "streams:\n  orders:\n    retention_days: 0\n    fields:\n      order_id: {type: id}\n"},
+	}
+	for _, tc := range refusals {
+		t.Run("refuse/"+tc.name, func(t *testing.T) {
+			if _, diags := Convert(tc.role, []byte(tc.yaml)); len(diags) == 0 {
+				t.Fatalf("expected CHK0501 refusal for %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestUnitTextAndEditForAnalyticsAndSurveys(t *testing.T) {
+	if got := RoleForPath("events"); got != "analytics" {
+		t.Fatalf("RoleForPath(events) = %q, want analytics", got)
+	}
+	if got := RoleForPath("events.order_paid"); got != "analytics" {
+		t.Fatalf("RoleForPath(events.order_paid) = %q, want analytics", got)
+	}
+	if got := RoleForPath("collection.events"); got != "analytics" {
+		t.Fatalf("RoleForPath(collection.events) = %q, want analytics", got)
+	}
+	if got := RoleForPath("surveys"); got != "surveys" {
+		t.Fatalf("RoleForPath(surveys) = %q, want surveys", got)
+	}
+	if got := RoleForPath("surveys.referral_score"); got != "surveys" {
+		t.Fatalf("RoleForPath(surveys.referral_score) = %q, want surveys", got)
+	}
+
+	analyticsYAML := []byte("events:\n  order_paid:\n    from: [server]\n    fields:\n      order_id: {type: id}\n")
+	units, diags := UnitText("analytics", analyticsYAML, []string{"events.order_paid", "events", "analytics"})
+	if len(diags) != 0 {
+		t.Fatalf("UnitText(analytics) diagnostics: %+v", diags)
+	}
+	for _, path := range []string{"events.order_paid", "events", "analytics"} {
+		if strings.TrimSpace(units[path]) == "" {
+			t.Fatalf("UnitText(analytics) missing unit for %q: %+v", path, units)
+		}
+	}
+
+	// Insert a second analytics event using Edit.
+	newEventYAML := []byte("events:\n  checkout_started:\n    from: [web]\n")
+	newEventUnits, diags := UnitText("analytics", newEventYAML, []string{"events.checkout_started"})
+	if len(diags) != 0 || newEventUnits["events.checkout_started"] == "" {
+		t.Fatalf("UnitText(new event) failed: %+v %+v", newEventUnits, diags)
+	}
+	analyticsFile := Parse("chik/analytics.chik", units["analytics"]+"\n")
+	editedAnalytics := Edit(analyticsFile, []Change{{
+		Path: "events.checkout_started",
+		Text: newEventUnits["events.checkout_started"],
+	}})
+	if len(editedAnalytics.Diagnostics) != 0 {
+		t.Fatalf("Edit(analytics) diagnostics: %+v", editedAnalytics.Diagnostics)
+	}
+	if !strings.Contains(editedAnalytics.Source, "checkout_started") || !strings.Contains(editedAnalytics.Source, "order_paid") {
+		t.Fatalf("edited analytics missing expected events:\n%s", editedAnalytics.Source)
+	}
+
+	// Insert collection section into events-only analytics, and collection.consent into collection.
+	colUnits, diags := UnitText("analytics", []byte("collection:\n  events: true\n"), []string{"collection"})
+	if len(diags) != 0 || colUnits["collection"] == "" {
+		t.Fatalf("UnitText(collection) failed: %+v %+v", colUnits, diags)
+	}
+	withCollection := Edit(Parse("chik/analytics.chik", editedAnalytics.Source), []Change{{
+		Path: "collection",
+		Text: colUnits["collection"],
+	}})
+	if len(withCollection.Diagnostics) != 0 || !strings.Contains(withCollection.Source, "collection") {
+		t.Fatalf("Edit(insert collection) failed: %+v\n%s", withCollection.Diagnostics, withCollection.Source)
+	}
+	consentUnits, diags := UnitText("analytics", []byte("collection:\n  events: true\n  consent: granted\n"), []string{"collection.consent"})
+	if len(diags) != 0 || consentUnits["collection.consent"] == "" {
+		t.Fatalf("UnitText(collection.consent) failed: %+v %+v", consentUnits, diags)
+	}
+	withConsent := Edit(Parse("chik/analytics.chik", withCollection.Source), []Change{{
+		Path: "collection.consent",
+		Text: consentUnits["collection.consent"],
+	}})
+	if len(withConsent.Diagnostics) != 0 || !strings.Contains(withConsent.Source, `consent: "granted"`) {
+		t.Fatalf("Edit(insert collection.consent) failed: %+v\n%s", withConsent.Diagnostics, withConsent.Source)
+	}
+
+	surveysYAML := []byte("surveys:\n  referral_score:\n    type: score\n    question: \"How likely are you to recommend this product?\"\n    show_after: order_paid\n")
+	sUnits, diags := UnitText("surveys", surveysYAML, []string{"surveys.referral_score", "surveys"})
+	if len(diags) != 0 {
+		t.Fatalf("UnitText(surveys) diagnostics: %+v", diags)
+	}
+	if strings.TrimSpace(sUnits["surveys.referral_score"]) == "" || strings.TrimSpace(sUnits["surveys"]) == "" {
+		t.Fatalf("UnitText(surveys) missing units: %+v", sUnits)
+	}
+
+	// Insert a second survey using Edit.
+	newSurveyYAML := []byte("surveys:\n  csat:\n    type: text\n    question: \"Any feedback?\"\n    show_after: order_paid\n")
+	newSurveyUnits, diags := UnitText("surveys", newSurveyYAML, []string{"surveys.csat"})
+	if len(diags) != 0 || newSurveyUnits["surveys.csat"] == "" {
+		t.Fatalf("UnitText(new survey) failed: %+v %+v", newSurveyUnits, diags)
+	}
+	surveysFile := Parse("chik/surveys.chik", sUnits["surveys"]+"\n")
+	editedSurveys := Edit(surveysFile, []Change{{
+		Path: "surveys.csat",
+		Text: newSurveyUnits["surveys.csat"],
+	}})
+	if len(editedSurveys.Diagnostics) != 0 {
+		t.Fatalf("Edit(surveys) diagnostics: %+v", editedSurveys.Diagnostics)
+	}
+	if !strings.Contains(editedSurveys.Source, "csat") || !strings.Contains(editedSurveys.Source, "referral_score") {
+		t.Fatalf("edited surveys missing expected surveys:\n%s", editedSurveys.Source)
+	}
+}
+
+func TestToYAMLMatchesCheckOnAnalyticsAndSurveysErrors(t *testing.T) {
+	cases := []struct {
+		name   string
+		path   string
+		source string
+	}{
+		{
+			name:   "non-snake event name",
+			path:   "chik/analytics.chik",
+			source: "analytics {\n  events {\n    BadEvent { from: [\"server\"] }\n  }\n}\n",
+		},
+		{
+			name:   "non-snake survey name",
+			path:   "chik/surveys.chik",
+			source: "surveys {\n  BadSurvey { type: \"text\" question: \"Q\" show_after: \"e\" }\n}\n",
+		},
+		{
+			name:   "unknown type in analytics event fields",
+			path:   "chik/analytics.chik",
+			source: "analytics {\n  events {\n    order_paid {\n      from: [\"server\"]\n      fields: { item: MissingType }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "default value in analytics event field",
+			path:   "chik/analytics.chik",
+			source: "analytics {\n  events {\n    order_paid {\n      from: [\"server\"]\n      fields: { plan: string optional = \"pro\" }\n    }\n  }\n}\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse(tc.path, tc.source)
+			if len(file.Diagnostics) == 0 {
+				t.Fatalf("expected Check diagnostics for %s", tc.name)
+			}
+			if _, err := ToYAML(file); err == nil {
+				t.Fatalf("expected ToYAML to reject %s, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestConvertAnalyticsFieldLosslessAndYAML12Booleans(t *testing.T) {
+	// YAML 1.2 uppercase booleans for nullable and optional must preserve ? and optional.
+	validYAML := []byte("events:\n  order_paid:\n    from: [server]\n    fields:\n      note:\n        type: string\n        nullable: True\n        optional: TRUE\n")
+	converted, diags := Convert("analytics", validYAML)
+	if len(diags) != 0 {
+		t.Fatalf("Convert(analytics YAML 1.2 bools) failed: %+v", diags)
+	}
+	if !strings.Contains(converted, "note: string? optional") {
+		t.Fatalf("expected note: string? optional in converted output:\n%s", converted)
+	}
+
+	// Refusals: unknown field key, non-mapping field, default, non-bool nullable.
+	badCases := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "unknown field key",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan:\n        type: string\n        description: \"ignored\"\n",
+		},
+		{
+			name: "non-mapping field",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan: 123\n",
+		},
+		{
+			name: "default on analytics field",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan:\n        type: string\n        optional: true\n        default: \"pro\"\n",
+		},
+		{
+			name: "non-boolean nullable",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan:\n        type: string\n        nullable: \"yes\"\n",
+		},
+	}
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, diags := Convert("analytics", []byte(tc.yaml)); len(diags) == 0 {
+				t.Fatalf("expected Convert refusal for %s", tc.name)
+			}
+		})
+	}
+
+	// Missing required key should report exactly one diagnostic, not duplicated by double Check.
+	_, missingDiags := Convert("analytics", []byte("events:\n  order_paid: {}\n"))
+	if len(missingDiags) != 1 {
+		t.Fatalf("expected exactly 1 diagnostic for missing from, got %d: %+v", len(missingDiags), missingDiags)
+	}
+}

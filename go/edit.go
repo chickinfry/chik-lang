@@ -52,7 +52,9 @@ type insertion struct {
 // The last dotted segment is the new unit's name and the rest is the parent.
 func insertionPoint(file *File, path string) (unit, bool) {
 	parent := path
-	if index := strings.LastIndex(path, "."); index >= 0 {
+	if path == "collection" || path == "events" {
+		parent = "analytics"
+	} else if index := strings.LastIndex(path, "."); index >= 0 {
 		parent = path[:index]
 	}
 	// An operation path names operations explicitly, but the parser attaches
@@ -73,7 +75,9 @@ func insertionPoint(file *File, path string) (unit, bool) {
 			return block, true
 		}
 	}
-	if ref.kind != NodeService && ref.kind != NodeServicesBlock && ref.kind != NodeStreamsBlock {
+	if ref.kind != NodeService && ref.kind != NodeServicesBlock && ref.kind != NodeStreamsBlock &&
+		ref.kind != NodeSurveysBlock && ref.kind != NodeAnalyticsBlock &&
+		!(ref.kind == NodeEntry && (parent == "events" || parent == "collection")) {
 		return unit{}, false
 	}
 	return ref, true
@@ -338,6 +342,33 @@ func declarationPaths(file *File) map[string]unit {
 			for _, stream := range block.Children {
 				if stream.Kind == NodeStream && stream.Name != "" {
 					add("streams."+stream.Name, stream)
+				}
+			}
+		case NodeAnalyticsBlock:
+			add("analytics", block)
+			for _, section := range block.Children {
+				switch section.Name {
+				case "collection":
+					add("collection", section)
+					for _, entry := range section.Children {
+						if entry.Name != "" {
+							add("collection."+entry.Name, entry)
+						}
+					}
+				case "events":
+					add("events", section)
+					for _, event := range section.Children {
+						if event.Kind == NodeAnalyticsEvent && event.Name != "" {
+							add("events."+event.Name, event)
+						}
+					}
+				}
+			}
+		case NodeSurveysBlock:
+			add("surveys", block)
+			for _, survey := range block.Children {
+				if survey.Kind == NodeSurvey && survey.Name != "" {
+					add("surveys."+survey.Name, survey)
 				}
 			}
 		}

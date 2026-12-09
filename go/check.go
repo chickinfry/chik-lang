@@ -23,7 +23,10 @@ func Check(file *File) []Diagnostic {
 	c.names()
 	c.types()
 	c.capabilities()
-	c.diags = append(c.diags, checkStreams(c.file, declaredTypes(c.file), false)...)
+	types := declaredTypes(c.file)
+	c.diags = append(c.diags, checkStreams(c.file, types, false)...)
+	c.diags = append(c.diags, checkAnalytics(c.file, types, false)...)
+	c.diags = append(c.diags, checkSurveys(c.file)...)
 	return c.diags
 }
 
@@ -133,6 +136,22 @@ func (c *checker) types() {
 				for _, entry := range stream.Children {
 					if entry.Name == "fields" {
 						walk(entry, false)
+					}
+				}
+			}
+		case NodeAnalyticsBlock:
+			// Analytics event fields reuse operation type expressions, so named
+			// types referenced inside `fields:` resolve against the same type table.
+			c.currentType = ""
+			for _, section := range block.Children {
+				if section.Name != "events" {
+					continue
+				}
+				for _, event := range section.Children {
+					for _, entry := range event.Children {
+						if entry.Name == "fields" {
+							walk(entry, false)
+						}
 					}
 				}
 			}
@@ -501,4 +520,362 @@ func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, p
 			report(CodeOutsideBeta, fieldPath, typ.Range, "unsupported stream field type")
 		}
 	}
+}
+
+// checkAnalytics validates every analytics block against the language's single
+// source of analytics declaration rules. Check calls it during Parse, and
+// ToYAML calls it before rendering so invalid analytics blocks never render.
+func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagnostic {
+	var diags []Diagnostic
+	report := func(code, path string, at Range, message string) {
+		diags = append(diags, Diagnostic{
+			Code:     code,
+			Severity: "error",
+			File:     file.Path,
+			Path:     path,
+			Range:    at,
+			Message:  message,
+		})
+	}
+	for _, block := range file.Root.Children {
+		if block.Kind != NodeAnalyticsBlock {
+			continue
+		}
+		seenSections := map[string]bool{}
+		for _, section := range block.Children {
+			if seenSections[section.Name] {
+				report(CodeDuplicateName, section.Path, section.NameRange, "this analytics section appears more than once")
+				continue
+			}
+			seenSections[section.Name] = true
+			switch section.Name {
+			case "collection":
+				seen := map[string]bool{}
+				for _, entry := range section.Children {
+					if seen[entry.Name] {
+						report(CodeDuplicateName, entry.Path, entry.NameRange, entry.Name+" is declared twice")
+						continue
+					}
+					seen[entry.Name] = true
+					switch entry.Name {
+					case "events":
+						if _, ok := boolValue(child(entry, 0)); !ok {
+							report(CodeInvalidModifier, entry.Path, entry.Range, "collection.events must be true or false")
+						}
+					case "consent":
+						v, ok := stringValue(child(entry, 0))
+						if !ok || (v != "required" && v != "granted") {
+							report(CodeInvalidModifier, entry.Path, entry.Range, `collection.consent must be "required" or "granted"`)
+						}
+					default:
+						report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown collection setting "+entry.Name)
+					}
+				}
+			case "events":
+				seenEvents := map[string]bool{}
+				for _, event := range section.Children {
+					if event.Kind != NodeAnalyticsEvent {
+						report(CodeExpectedName, event.Path, event.Range, "expected a named analytics event block")
+						continue
+					}
+					if !lowerSnake.MatchString(event.Name) {
+						report(CodeInvalidName, event.Path, event.NameRange, "analytics event names use lower_snake_case")
+					}
+					if seenEvents[event.Name] {
+						report(CodeDuplicateName, event.Path, event.NameRange, "this analytics event name appears more than once")
+					}
+					seenEvents[event.Name] = true
+
+					seenKeys := map[string]bool{}
+					for _, entry := range event.Children {
+						if seenKeys[entry.Name] {
+							report(CodeDuplicateName, entry.Path, entry.NameRange, entry.Name+" is declared twice")
+							continue
+						}
+						seenKeys[entry.Name] = true
+						switch entry.Name {
+						case "from":
+							items, ok := stringListValues(child(entry, 0))
+							if !ok || len(items) == 0 {
+								report(CodeInvalidModifier, entry.Path, entry.Range, "from must be a non-empty list of strings")
+								continue
+							}
+							dup := map[string]bool{}
+							for _, item := range items {
+								if strings.TrimSpace(item) == "" {
+									report(CodeInvalidModifier, entry.Path, entry.Range, "from entries must be non-empty strings")
+									break
+								}
+								if dup[item] {
+									report(CodeInvalidModifier, entry.Path, entry.Range, "from repeats "+item)
+									break
+								}
+								dup[item] = true
+							}
+						case "fields":
+							record, status := resolveRecordTypeStatus(fullType(entry), types)
+							switch status {
+							case recordUnknownType, recordCyclicType:
+								if forRender {
+									report(CodeEmptyRecord, entry.Path, entry.Range, "fields must be a non-empty record type")
+								}
+								continue
+							case recordNotRecord:
+								report(CodeInvalidModifier, entry.Path, entry.Range, "fields must be a non-empty record type")
+								continue
+							}
+							if len(record.Children) == 0 {
+								report(CodeInvalidModifier, entry.Path, entry.Range, "fields must be a non-empty record type")
+								continue
+							}
+							checkAnalyticsRecordFields(file, types, record, entry.Path, forRender, &diags)
+						default:
+							report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown analytics event setting "+entry.Name)
+						}
+					}
+					if !seenKeys["from"] {
+						report(CodeInvalidModifier, event.Path, event.NameRange, "from is required")
+					}
+				}
+			default:
+				report(CodeInvalidModifier, section.Path, section.NameRange, "unknown analytics section "+section.Name)
+			}
+		}
+	}
+	return diags
+}
+
+func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node, path string, forRender bool, diags *[]Diagnostic) {
+	report := func(code, diagPath string, at Range, message string) {
+		*diags = append(*diags, Diagnostic{
+			Code:     code,
+			Severity: "error",
+			File:     file.Path,
+			Path:     diagPath,
+			Range:    at,
+			Message:  message,
+		})
+	}
+	seen := map[string]bool{}
+	for _, field := range record.Children {
+		fieldPath := path + "." + field.Name
+		if seen[field.Name] {
+			report(CodeDuplicateName, fieldPath, field.Range, "field "+field.Name+" is declared twice")
+		}
+		seen[field.Name] = true
+		if field.Default != nil {
+			report(CodeInvalidModifier, fieldPath, field.Default.Range, "default values are not allowed on analytics event fields")
+		}
+		checkAnalyticsFieldType(file, types, fullType(field), fieldPath, forRender, diags)
+	}
+}
+
+func checkAnalyticsFieldType(file *File, types map[string]*Node, typ *Node, path string, forRender bool, diags *[]Diagnostic) {
+	if typ == nil {
+		return
+	}
+	report := func(code, diagPath string, at Range, message string) {
+		*diags = append(*diags, Diagnostic{
+			Code:     code,
+			Severity: "error",
+			File:     file.Path,
+			Path:     diagPath,
+			Range:    at,
+			Message:  message,
+		})
+	}
+	if typ.Kind == NodeTypeNullable {
+		checkAnalyticsFieldType(file, types, child(typ, 0), path, forRender, diags)
+		return
+	}
+	switch typ.Kind {
+	case NodeTypeRecord:
+		checkAnalyticsRecordFields(file, types, typ, path+".fields", forRender, diags)
+	case NodeTypeList:
+		elem := child(typ, 0)
+		if elem == nil {
+			return
+		}
+		checkAnalyticsFieldType(file, types, elem, path+".items", forRender, diags)
+	case NodeTypeRef:
+		if builtinTypes[typ.Name] || isKeywordType(typ.Name) {
+			return
+		}
+		resolved, status := resolveRecordTypeStatus(typ, types)
+		switch status {
+		case recordResolved:
+			checkAnalyticsRecordFields(file, types, resolved, path+".fields", forRender, diags)
+		case recordUnknownType:
+			if forRender {
+				report(CodeUnknownType, path, typ.Range, "unknown type")
+			}
+		case recordCyclicType:
+			if forRender {
+				report(CodeCyclicType, path, typ.Range, "a named type cannot refer to itself")
+			}
+		}
+	}
+}
+
+// checkSurveys validates every surveys block against the language's single
+// source of survey declaration rules. Check calls it during Parse, and ToYAML
+// calls it before rendering so invalid surveys never render to YAML.
+func checkSurveys(file *File) []Diagnostic {
+	var diags []Diagnostic
+	report := func(code, path string, at Range, message string) {
+		diags = append(diags, Diagnostic{
+			Code:     code,
+			Severity: "error",
+			File:     file.Path,
+			Path:     path,
+			Range:    at,
+			Message:  message,
+		})
+	}
+	for _, block := range file.Root.Children {
+		if block.Kind != NodeSurveysBlock {
+			continue
+		}
+		seenSurveys := map[string]bool{}
+		for _, survey := range block.Children {
+			if survey.Kind != NodeSurvey {
+				report(CodeExpectedName, survey.Path, survey.Range, "expected a named survey block")
+				continue
+			}
+			if !lowerSnake.MatchString(survey.Name) {
+				report(CodeInvalidName, survey.Path, survey.NameRange, "survey names use lower_snake_case")
+			}
+			if seenSurveys[survey.Name] {
+				report(CodeDuplicateName, survey.Path, survey.NameRange, "this survey name appears more than once")
+			}
+			seenSurveys[survey.Name] = true
+
+			seen := map[string]bool{}
+			var surveyType string
+			var labelsEntry, choicesEntry *Node
+			for _, entry := range survey.Children {
+				if seen[entry.Name] {
+					report(CodeDuplicateName, entry.Path, entry.NameRange, entry.Name+" is declared twice")
+					continue
+				}
+				seen[entry.Name] = true
+				switch entry.Name {
+				case "type":
+					v, ok := stringValue(child(entry, 0))
+					if !ok || (v != "score" && v != "choice" && v != "text") {
+						report(CodeInvalidModifier, entry.Path, entry.Range, `type must be "score", "choice", or "text"`)
+						continue
+					}
+					surveyType = v
+				case "question":
+					v, ok := stringValue(child(entry, 0))
+					if !ok || strings.TrimSpace(v) == "" {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "question must be a non-empty string")
+					}
+				case "show_after":
+					v, ok := stringValue(child(entry, 0))
+					if !ok || strings.TrimSpace(v) == "" {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "show_after must be a non-empty string")
+					}
+				case "labels":
+					labelsEntry = entry
+					items, ok := stringListValues(child(entry, 0))
+					if !ok || len(items) != 2 {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "labels must be a list of two strings")
+					}
+				case "choices":
+					choicesEntry = entry
+					items, ok := stringListValues(child(entry, 0))
+					if !ok || len(items) == 0 {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "choices must be a non-empty list of strings")
+					}
+				case "share":
+					n, ok := intValue(child(entry, 0))
+					if !ok || n < 0 || n > 100 {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "share must be an integer between 0 and 100")
+					}
+				case "once":
+					if _, ok := boolValue(child(entry, 0)); !ok {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "once must be true or false")
+					}
+				case "stop_after":
+					n, ok := intValue(child(entry, 0))
+					if !ok || n < 1 {
+						report(CodeInvalidModifier, entry.Path, entry.Range, "stop_after must be an integer of at least 1")
+					}
+				default:
+					report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown survey setting "+entry.Name)
+				}
+			}
+			if !seen["type"] {
+				report(CodeInvalidModifier, survey.Path, survey.NameRange, "type is required")
+			}
+			if !seen["question"] {
+				report(CodeInvalidModifier, survey.Path, survey.NameRange, "question is required")
+			}
+			if !seen["show_after"] {
+				report(CodeInvalidModifier, survey.Path, survey.NameRange, "show_after is required")
+			}
+			if surveyType == "choice" && !seen["choices"] {
+				report(CodeInvalidModifier, survey.Path, survey.NameRange, `choices is required when type is "choice"`)
+			}
+			if labelsEntry != nil && surveyType != "" && surveyType != "score" {
+				report(CodeInvalidModifier, labelsEntry.Path, labelsEntry.Range, `labels is only valid when type is "score"`)
+			}
+			if choicesEntry != nil && surveyType != "" && surveyType != "choice" {
+				report(CodeInvalidModifier, choicesEntry.Path, choicesEntry.Range, `choices is only valid when type is "choice"`)
+			}
+		}
+	}
+	return diags
+}
+
+func stringValue(node *Node) (string, bool) {
+	if node == nil || node.Kind != NodeTypeRef || len(node.Tokens) != 1 || node.Tokens[0].Kind != String {
+		return "", false
+	}
+	return node.Tokens[0].Text, true
+}
+
+func boolValue(node *Node) (bool, bool) {
+	if node == nil || node.Kind != NodeTypeRef || len(node.Tokens) != 1 || node.Tokens[0].Kind != Ident {
+		return false, false
+	}
+	switch node.Tokens[0].Text {
+	case "true":
+		return true, true
+	case "false":
+		return false, true
+	}
+	return false, false
+}
+
+func intValue(node *Node) (int64, bool) {
+	if node == nil || node.Kind != NodeTypeRef || len(node.Tokens) != 1 || node.Tokens[0].Kind != Number {
+		return 0, false
+	}
+	raw := node.Tokens[0].Text
+	if strings.Contains(raw, ".") {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func stringListValues(node *Node) ([]string, bool) {
+	if node == nil || node.Kind != NodeTypeList {
+		return nil, false
+	}
+	items := make([]string, 0, len(node.Children))
+	for _, item := range node.Children {
+		v, ok := stringValue(item)
+		if !ok {
+			return nil, false
+		}
+		items = append(items, v)
+	}
+	return items, true
 }

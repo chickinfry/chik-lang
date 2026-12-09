@@ -31,6 +31,10 @@ func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 		context = apiDocument
 	case "streams":
 		context = streamsDocument
+	case "analytics":
+		context = analyticsDocument
+	case "surveys":
+		context = surveysDocument
 	}
 	c := convertCheck{source: source, role: role}
 	if role == "project" {
@@ -94,6 +98,14 @@ const (
 	streamsEntry
 	streamsFieldNames
 	streamsField
+	analyticsDocument
+	analyticsEvents
+	analyticsEventEntry
+	analyticsFieldNames
+	analyticsField
+	surveysDocument
+	surveysNames
+	surveysEntry
 )
 
 // child identifies maps of customer names separately from their declarations.
@@ -115,6 +127,28 @@ func (context apiMapping) child(name string) apiMapping {
 		if name == "fields" || name == "items" {
 			return streamsFieldNames
 		}
+	case analyticsDocument:
+		if name == "events" {
+			return analyticsEvents
+		}
+	case analyticsEvents:
+		return analyticsEventEntry
+	case analyticsEventEntry:
+		if name == "fields" {
+			return analyticsFieldNames
+		}
+	case analyticsFieldNames:
+		return analyticsField
+	case analyticsField:
+		if name == "fields" || name == "items" {
+			return analyticsFieldNames
+		}
+	case surveysDocument:
+		if name == "surveys" {
+			return surveysNames
+		}
+	case surveysNames:
+		return surveysEntry
 	case apiDocument:
 		if name == "services" {
 			return apiServiceNames
@@ -249,13 +283,14 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	}
 	switch node.Kind {
 	case yaml.MappingNode:
-		declaration := context == apiOperation || context == apiInputField || context == apiOutputField || context == streamsField
+		declaration := context == apiOperation || context == apiInputField || context == apiOutputField || context == streamsField || context == analyticsField
 		if context == apiOperation {
 			c.checkInternalOperation(node, path)
 		}
 		if declaration {
 			c.checkRepeatedClauses(node, path)
 		}
+		seenAnalyticsFieldKeys := map[string]bool{}
 		for _, entry := range pairs(node) {
 			child := path + "." + entry.name
 			if path == "" {
@@ -287,10 +322,49 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 					continue
 				}
 			}
+			if context == analyticsFieldNames {
+				if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+					c.refuseKey(child, "analytics event field must be a mapping", entry.key)
+					continue
+				}
+			}
+			if context == analyticsField {
+				if seenAnalyticsFieldKeys[entry.name] {
+					c.refuseKey(child, entry.name+" is declared twice", entry.key)
+					continue
+				}
+				seenAnalyticsFieldKeys[entry.name] = true
+				switch entry.name {
+				case "type":
+					if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!str" || strings.TrimSpace(entry.node.Value) == "" {
+						c.refuseKey(child, "analytics event field type must be a non-empty string", entry.key)
+						continue
+					}
+				case "optional", "nullable":
+					if _, ok := yamlBool(entry.node); !ok {
+						c.refuseKey(child, entry.name+" must be true or false", entry.key)
+						continue
+					}
+				case "fields", "items":
+					if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+						c.refuseKey(child, entry.name+" must be a mapping", entry.key)
+						continue
+					}
+				case "one_of":
+					c.refuseKey(child, "one_of is not allowed on analytics event fields", entry.key)
+					continue
+				case "default":
+					c.refuseKey(child, "default is not allowed on analytics event fields", entry.key)
+					continue
+				default:
+					c.refuseKey(child, fmt.Sprintf("unknown analytics field key %q", entry.name), entry.key)
+					continue
+				}
+			}
 			if context == apiOperation && entry.name == "price" {
 				c.refuse(child, operationPriceUnavailableMessage)
 			}
-			if declaration && context != streamsField {
+			if declaration && context != streamsField && context != analyticsField {
 				c.checkKey(entry.name, child, entry.node, node, context)
 			}
 			c.walk(entry.node, child, context.child(entry.name))
@@ -445,7 +519,7 @@ func (c *convertCheck) checkKey(name, path string, value, owner *yaml.Node, cont
 		if !staticLiteral(value) {
 			c.refuse(path, "a default must be a string, null, a list, or a record of those with distinct field names")
 		}
-		if optional := fields(owner)["optional"]; optional == nil || optional.Tag != "!!bool" || optional.Value != "true" {
+		if opt, ok := yamlBool(fields(owner)["optional"]); !ok || !opt {
 			c.refuse(path, "default requires optional: true")
 		}
 	case "optional":

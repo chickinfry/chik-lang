@@ -452,3 +452,97 @@ streams {
           (field_list
             (field name: (identifier) type: (primitive_type))
             (field name: (identifier) type: (primitive_type))))))))
+
+================================================================================
+analytics block with collection policy and typed event fields
+================================================================================
+
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        order_id: id,
+        plan: string,
+        note: string? optional,
+      }
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (analytics_block
+    (analytics_collection
+      (config_entry name: (identifier) value: (config_value (boolean)))
+      (config_entry name: (identifier) value: (config_value (string))))
+    (analytics_events
+      (analytics_event
+        name: (identifier)
+        (config_entry
+          name: (identifier)
+          value: (config_value (config_list (config_value (string)))))
+        (stream_fields
+          type: (record
+            (field_list
+              (field name: (identifier) type: (primitive_type))
+              (field name: (identifier) type: (primitive_type))
+              (field
+                name: (identifier)
+                type: (type_nullable inner: (primitive_type))
+                optional: (optional_modifier)))))))))
+
+================================================================================
+surveys block with score and choice surveys
+================================================================================
+
+surveys {
+  referral_score {
+    type: "score"
+    question: "How likely are you to recommend this product?"
+    show_after: "order_paid"
+    labels: ["Not likely", "Very likely"]
+    share: 25
+    once: true
+    stop_after: 500
+  }
+  first_visit {
+    type: "choice"
+    question: "How did you first hear about us?"
+    choices: ["Friend", "Search", "Other"]
+    show_after: "workspace_created"
+    once: true
+    stop_after: 500
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (surveys_block
+    (survey
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry
+        name: (identifier)
+        value: (config_value (config_list (config_value (string)) (config_value (string)))))
+      (config_entry name: (identifier) value: (config_value (number)))
+      (config_entry name: (identifier) value: (config_value (boolean)))
+      (config_entry name: (identifier) value: (config_value (number))))
+    (survey
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry
+        name: (identifier)
+        value: (config_value (config_list (config_value (string)) (config_value (string)) (config_value (string)))))
+      (config_entry name: (identifier) value: (config_value (string)))
+      (config_entry name: (identifier) value: (config_value (boolean)))
+      (config_entry name: (identifier) value: (config_value (number))))))

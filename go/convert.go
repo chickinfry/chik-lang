@@ -77,7 +77,14 @@ func convertRole(role string, mapping *yaml.Node) (string, []Diagnostic) {
 	case "clients":
 		return convertClients(mapping)
 	case "streams":
-		return convertStreams(mapping)
+		text, diags := convertStreams(mapping)
+		return validateConvertedRole("streams", text, diags)
+	case "analytics":
+		text, diags := convertAnalytics(mapping)
+		return validateConvertedRole("analytics", text, diags)
+	case "surveys":
+		text, diags := convertSurveys(mapping)
+		return validateConvertedRole("surveys", text, diags)
 	}
 	return "", []Diagnostic{{
 		Code: CodeConvertUnsupported, Severity: "error",
@@ -682,6 +689,284 @@ func convertStreams(mapping *yaml.Node) (string, []Diagnostic) {
 	return out.String(), nil
 }
 
+func convertAnalytics(mapping *yaml.Node) (string, []Diagnostic) {
+	seenTop := map[string]bool{}
+	var collectionNode, eventsNode *yaml.Node
+	for _, entry := range pairs(mapping) {
+		if seenTop[entry.name] {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: entry.name, Message: fmt.Sprintf("duplicate top-level key %q", entry.name)}}
+		}
+		seenTop[entry.name] = true
+		switch entry.name {
+		case "collection":
+			collectionNode = entry.node
+		case "events":
+			eventsNode = entry.node
+		default:
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: entry.name, Message: fmt.Sprintf("unknown analytics key %q", entry.name)}}
+		}
+	}
+	if collectionNode == nil && eventsNode == nil {
+		return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Message: "analytics events or collection is required"}}
+	}
+	var out strings.Builder
+	out.WriteString("analytics {\n")
+	if collectionNode != nil {
+		if collectionNode.Kind != yaml.MappingNode {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection", Message: "collection must be a mapping"}}
+		}
+		out.WriteString(commentFor(mapping, "collection", "  "))
+		out.WriteString("  collection {\n")
+		seenCollection := map[string]bool{}
+		for _, entry := range pairs(collectionNode) {
+			if seenCollection[entry.name] {
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection." + entry.name, Message: fmt.Sprintf("duplicate collection key %q", entry.name)}}
+			}
+			seenCollection[entry.name] = true
+			out.WriteString(commentLines(entry.key, "    "))
+			switch entry.name {
+			case "events":
+				if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!bool" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection.events", Message: "collection.events must be a boolean"}}
+				}
+				var b bool
+				if err := entry.node.Decode(&b); err != nil {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection.events", Message: "collection.events must be a boolean"}}
+				}
+				fmt.Fprintf(&out, "    events: %t\n", b)
+			case "consent":
+				value, ok := scalar(entry.node)
+				if !ok || entry.node.Tag != "!!str" || (value != "required" && value != "granted") {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection.consent", Message: `collection.consent must be "required" or "granted"`}}
+				}
+				fmt.Fprintf(&out, "    consent: %q\n", value)
+			default:
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection." + entry.name, Message: fmt.Sprintf("unknown collection key %q", entry.name)}}
+			}
+		}
+		out.WriteString("  }\n")
+	}
+	if eventsNode != nil {
+		if eventsNode.Kind != yaml.MappingNode {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events", Message: "events must be a mapping"}}
+		}
+		out.WriteString(commentFor(mapping, "events", "  "))
+		out.WriteString("  events {\n")
+		seenEvents := map[string]bool{}
+		for _, eventEntry := range pairs(eventsNode) {
+			if seenEvents[eventEntry.name] {
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events." + eventEntry.name, Message: fmt.Sprintf("duplicate event %q", eventEntry.name)}}
+			}
+			seenEvents[eventEntry.name] = true
+			if eventEntry.node == nil || eventEntry.node.Kind != yaml.MappingNode {
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events." + eventEntry.name, Message: "event must be a mapping"}}
+			}
+			out.WriteString(commentLines(eventEntry.key, "    "))
+			fmt.Fprintf(&out, "    %s {\n", eventEntry.name)
+			seenKeys := map[string]bool{}
+			for _, entry := range pairs(eventEntry.node) {
+				if seenKeys[entry.name] {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events." + eventEntry.name + "." + entry.name, Message: fmt.Sprintf("duplicate event key %q", entry.name)}}
+				}
+				seenKeys[entry.name] = true
+				out.WriteString(commentLines(entry.key, "      "))
+				switch entry.name {
+				case "from":
+					items, ok := yamlStringList(entry.node)
+					if !ok || len(items) == 0 {
+						return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events." + eventEntry.name + ".from", Message: "from must be a non-empty list of strings"}}
+					}
+					fmt.Fprintf(&out, "      from: %s\n", formatQuotedStrings(items))
+				case "fields":
+					if entry.node == nil || entry.node.Kind != yaml.MappingNode || len(entry.node.Content) == 0 {
+						return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events." + eventEntry.name + ".fields", Message: "fields must be a non-empty mapping"}}
+					}
+					out.WriteString("      fields: {\n")
+					for _, field := range pairs(entry.node) {
+						out.WriteString(commentLines(field.key, "        "))
+						fmt.Fprintf(&out, "        %s: %s,\n", field.name, convertFieldType(field.node)+optionalSuffix(field.node)+defaultSuffix(field.node))
+					}
+					out.WriteString("      }\n")
+				default:
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "events." + eventEntry.name + "." + entry.name, Message: fmt.Sprintf("unknown event key %q", entry.name)}}
+				}
+			}
+			out.WriteString("    }\n")
+		}
+		out.WriteString("  }\n")
+	}
+	out.WriteString("}\n")
+	return out.String(), nil
+}
+
+func convertSurveys(mapping *yaml.Node) (string, []Diagnostic) {
+	seenTop := map[string]bool{}
+	var surveysNode *yaml.Node
+	for _, entry := range pairs(mapping) {
+		if seenTop[entry.name] {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: entry.name, Message: fmt.Sprintf("duplicate top-level key %q", entry.name)}}
+		}
+		seenTop[entry.name] = true
+		if entry.name != "surveys" {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: entry.name, Message: fmt.Sprintf("unknown surveys key %q", entry.name)}}
+		}
+		surveysNode = entry.node
+	}
+	if surveysNode == nil || surveysNode.Kind != yaml.MappingNode {
+		return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Message: "surveys is missing"}}
+	}
+	var out strings.Builder
+	out.WriteString(commentFor(mapping, "surveys", ""))
+	out.WriteString("surveys {\n")
+	seenSurveys := map[string]bool{}
+	for _, surveyEntry := range pairs(surveysNode) {
+		if seenSurveys[surveyEntry.name] {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name, Message: fmt.Sprintf("duplicate survey %q", surveyEntry.name)}}
+		}
+		seenSurveys[surveyEntry.name] = true
+		if surveyEntry.node == nil || surveyEntry.node.Kind != yaml.MappingNode {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name, Message: "survey must be a mapping"}}
+		}
+		out.WriteString(commentLines(surveyEntry.key, "  "))
+		fmt.Fprintf(&out, "  %s {\n", surveyEntry.name)
+		seenKeys := map[string]bool{}
+		var surveyType string
+		var hasLabels, hasChoices bool
+		for _, entry := range pairs(surveyEntry.node) {
+			if seenKeys[entry.name] {
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + "." + entry.name, Message: fmt.Sprintf("duplicate survey key %q", entry.name)}}
+			}
+			seenKeys[entry.name] = true
+			out.WriteString(commentLines(entry.key, "    "))
+			switch entry.name {
+			case "type":
+				value, ok := scalar(entry.node)
+				if !ok || entry.node.Tag != "!!str" || (value != "score" && value != "choice" && value != "text") {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".type", Message: `type must be "score", "choice", or "text"`}}
+				}
+				surveyType = value
+				fmt.Fprintf(&out, "    type: %q\n", value)
+			case "question", "show_after":
+				value, ok := scalar(entry.node)
+				if !ok || entry.node.Tag != "!!str" || strings.TrimSpace(value) == "" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + "." + entry.name, Message: entry.name + " must be a non-empty string"}}
+				}
+				fmt.Fprintf(&out, "    %s: %q\n", entry.name, value)
+			case "labels":
+				hasLabels = true
+				items, ok := yamlStringList(entry.node)
+				if !ok || len(items) != 2 {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".labels", Message: "labels must be a list of two strings"}}
+				}
+				fmt.Fprintf(&out, "    labels: %s\n", formatQuotedStrings(items))
+			case "choices":
+				hasChoices = true
+				items, ok := yamlStringList(entry.node)
+				if !ok || len(items) == 0 {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".choices", Message: "choices must be a non-empty list of strings"}}
+				}
+				fmt.Fprintf(&out, "    choices: %s\n", formatQuotedStrings(items))
+			case "share":
+				value, ok := literal(entry.node)
+				if !ok || entry.node.Tag != "!!int" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".share", Message: "share must be an integer between 0 and 100"}}
+				}
+				n, err := strconv.ParseInt(value, 10, 64)
+				if err != nil || n < 0 || n > 100 {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".share", Message: "share must be an integer between 0 and 100"}}
+				}
+				fmt.Fprintf(&out, "    share: %d\n", n)
+			case "once":
+				if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!bool" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".once", Message: "once must be a boolean"}}
+				}
+				var b bool
+				if err := entry.node.Decode(&b); err != nil {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".once", Message: "once must be a boolean"}}
+				}
+				fmt.Fprintf(&out, "    once: %t\n", b)
+			case "stop_after":
+				value, ok := literal(entry.node)
+				if !ok || entry.node.Tag != "!!int" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".stop_after", Message: "stop_after must be an integer of at least 1"}}
+				}
+				n, err := strconv.ParseInt(value, 10, 64)
+				if err != nil || n < 1 {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".stop_after", Message: "stop_after must be an integer of at least 1"}}
+				}
+				fmt.Fprintf(&out, "    stop_after: %d\n", n)
+			default:
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + "." + entry.name, Message: fmt.Sprintf("unknown survey key %q", entry.name)}}
+			}
+		}
+		if hasLabels && surveyType != "" && surveyType != "score" {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".labels", Message: `labels is only valid when type is "score"`}}
+		}
+		if hasChoices && surveyType != "" && surveyType != "choice" {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".choices", Message: `choices is only valid when type is "choice"`}}
+		}
+		out.WriteString("  }\n")
+	}
+	out.WriteString("}\n")
+	return out.String(), nil
+}
+
+// yamlStringList extracts a sequence of string scalars from a YAML node.
+func yamlStringList(node *yaml.Node) ([]string, bool) {
+	if node == nil || node.Kind != yaml.SequenceNode {
+		return nil, false
+	}
+	items := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		if item == nil || item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			return nil, false
+		}
+		items = append(items, item.Value)
+	}
+	return items, true
+}
+
+func validateConvertedRole(role, text string, diags []Diagnostic) (string, []Diagnostic) {
+	if len(diags) != 0 {
+		return "", diags
+	}
+	file := Parse("chik/"+role+".chik", text)
+	if len(file.Diagnostics) != 0 {
+		refusals := make([]Diagnostic, 0, len(file.Diagnostics))
+		for _, d := range file.Diagnostics {
+			refusals = append(refusals, Diagnostic{
+				Code:     CodeConvertUnsupported,
+				Severity: "error",
+				Path:     d.Path,
+				Message:  d.Message,
+			})
+		}
+		return "", refusals
+	}
+	return text, nil
+}
+
+// yamlBool decodes a YAML 1.2 boolean scalar (true/True/TRUE/false/False/FALSE).
+func yamlBool(node *yaml.Node) (bool, bool) {
+	if node == nil || node.Kind != yaml.ScalarNode || node.Tag != "!!bool" {
+		return false, false
+	}
+	var value bool
+	if err := node.Decode(&value); err != nil {
+		return false, false
+	}
+	return value, true
+}
+
+// formatQuotedStrings formats string items as a .chik list literal.
+func formatQuotedStrings(items []string) string {
+	quoted := make([]string, 0, len(items))
+	for _, item := range items {
+		quoted = append(quoted, fmt.Sprintf("%q", item))
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
 // convertGroups renders an operation's one_of clause. Groups are sorted by
 // name, as services and operations are, so the file does not depend on the
 // YAML key order.
@@ -806,7 +1091,7 @@ func convertFieldType(node *yaml.Node) string {
 	case "":
 		return "string"
 	}
-	if nullable := meta["nullable"]; nullable != nil && nullable.Value == "true" {
+	if nullable, ok := yamlBool(meta["nullable"]); ok && nullable {
 		result += "?"
 	}
 	return result
@@ -866,7 +1151,7 @@ func literalValue(node *yaml.Node) (string, bool) {
 // written `name: type optional`; a nullable value is `type?`. Keeping them
 // apart matters because a nullable field is still required.
 func optionalSuffix(node *yaml.Node) string {
-	if meta := fields(node); meta["optional"] != nil && meta["optional"].Value == "true" {
+	if optional, ok := yamlBool(fields(node)["optional"]); ok && optional {
 		return " optional"
 	}
 	return ""

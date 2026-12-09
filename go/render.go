@@ -37,6 +37,10 @@ func ToYAML(file *File) ([]byte, error) {
 			err = renderAuth(file, &out, block)
 		case NodeStreamsBlock:
 			err = renderStreams(file, &out, block, types)
+		case NodeAnalyticsBlock:
+			err = renderAnalytics(file, &out, block, types)
+		case NodeSurveysBlock:
+			err = renderSurveys(file, &out, block)
 		default:
 			return nil, fmt.Errorf("%s: no YAML form", block.Kind)
 		}
@@ -746,6 +750,115 @@ func renderStreams(file *File, out *strings.Builder, block *Node, types map[stri
 					}
 					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
 				}
+			}
+		}
+	}
+	return nil
+}
+
+func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
+	if diags := checkAnalytics(file, types, true); len(diags) != 0 {
+		return &Error{Diagnostics: diags}
+	}
+	var collectionSection, eventsSection *Node
+	for _, section := range block.Children {
+		switch section.Name {
+		case "collection":
+			collectionSection = section
+		case "events":
+			eventsSection = section
+		}
+	}
+	if collectionSection != nil {
+		if len(collectionSection.Children) == 0 {
+			out.WriteString("collection: {}\n")
+		} else {
+			out.WriteString("collection:\n")
+			for _, entry := range collectionSection.Children {
+				switch entry.Name {
+				case "events":
+					v, _ := boolValue(child(entry, 0))
+					fmt.Fprintf(out, "  events: %t\n", v)
+				case "consent":
+					v, _ := stringValue(child(entry, 0))
+					fmt.Fprintf(out, "  consent: %q\n", v)
+				}
+			}
+		}
+	}
+	if eventsSection == nil {
+		if collectionSection == nil {
+			out.WriteString("events: {}\n")
+		}
+		return nil
+	}
+	if len(eventsSection.Children) == 0 {
+		out.WriteString("events: {}\n")
+		return nil
+	}
+	out.WriteString("events:\n")
+	for _, event := range eventsSection.Children {
+		fmt.Fprintf(out, "  %q:\n", event.Name)
+		for _, entry := range event.Children {
+			switch entry.Name {
+			case "from":
+				items, _ := stringListValues(child(entry, 0))
+				quoted := make([]string, 0, len(items))
+				for _, item := range items {
+					quoted = append(quoted, fmt.Sprintf("%q", item))
+				}
+				fmt.Fprintf(out, "    from: [%s]\n", strings.Join(quoted, ", "))
+			case "fields":
+				record := resolveRecordType(fullType(entry), types)
+				out.WriteString("    fields:\n")
+				for _, field := range record.Children {
+					value, err := fieldYAML(file, field, types)
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func renderSurveys(file *File, out *strings.Builder, block *Node) error {
+	if diags := checkSurveys(file); len(diags) != 0 {
+		return &Error{Diagnostics: diags}
+	}
+	if len(block.Children) == 0 {
+		out.WriteString("surveys: {}\n")
+		return nil
+	}
+	out.WriteString("surveys:\n")
+	for _, survey := range block.Children {
+		fmt.Fprintf(out, "  %q:\n", survey.Name)
+		for _, entry := range survey.Children {
+			switch entry.Name {
+			case "type", "question", "show_after":
+				v, _ := stringValue(child(entry, 0))
+				fmt.Fprintf(out, "    %s: %q\n", entry.Name, v)
+			case "labels":
+				items, _ := stringListValues(child(entry, 0))
+				fmt.Fprintf(out, "    labels: [%q, %q]\n", items[0], items[1])
+			case "choices":
+				items, _ := stringListValues(child(entry, 0))
+				quoted := make([]string, 0, len(items))
+				for _, item := range items {
+					quoted = append(quoted, fmt.Sprintf("%q", item))
+				}
+				fmt.Fprintf(out, "    choices: [%s]\n", strings.Join(quoted, ", "))
+			case "share":
+				n, _ := intValue(child(entry, 0))
+				fmt.Fprintf(out, "    share: %d\n", n)
+			case "once":
+				v, _ := boolValue(child(entry, 0))
+				fmt.Fprintf(out, "    once: %t\n", v)
+			case "stop_after":
+				n, _ := intValue(child(entry, 0))
+				fmt.Fprintf(out, "    stop_after: %d\n", n)
 			}
 		}
 	}

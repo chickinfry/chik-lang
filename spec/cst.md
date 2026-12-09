@@ -39,8 +39,12 @@ owns, including punctuation.
 | `AuthBlock` | decls | |
 | `StreamsBlock` | streams | |
 | `Stream` | entries | Named stream inside `streams`. |
+| `AnalyticsBlock` | collection and events sections | |
+| `AnalyticsEvent` | entries | Named event inside `analytics.events`. |
+| `SurveysBlock` | surveys | |
+| `Survey` | entries | Named survey inside `surveys`. |
 | `ExtensionsBlock` | decls | |
-| `TypesBlock` | type decls | Named record types in `api.chik` and `streams.chik`. |
+| `TypesBlock` | type decls | Named record types in `api.chik`, `streams.chik`, and `analytics.chik`. |
 | `ServicesBlock` | services | |
 | `RoutesBlock` | routes | Later release. |
 | `Service` | operations | |
