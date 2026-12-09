@@ -1,0 +1,12 @@
+services {
+  posts {
+    operations {
+      // Anyone may call this one.
+      public get(id: id) -> { id: id }
+      pick(id: id optional, slug: string optional) one_of(
+        target: [id, slug],
+      ) -> { ok: string }
+      create(title: string optional = "Untitled") -> { id: id }
+    }
+  }
+}

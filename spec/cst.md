@@ -42,7 +42,9 @@ owns, including punctuation.
 | `ServicesBlock` | services | |
 | `RoutesBlock` | routes | Later release. |
 | `Service` | operations | |
-| `Operation` | params, result | |
+| `Operation` | params, groups, result | |
+| `OperationOneOf` | groups | The `one_of(...)` clause between the parameters and the result. |
+| `DefaultLiteral` | literal | The value after `=` on a `Param` or `Field`. It is reached through the node's default, not through its children, so it is never read as a type. |
 | `Param` | type | |
 | `Result` | fields | |
 | `Field` | type | |

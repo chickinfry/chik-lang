@@ -1,0 +1,7 @@
+services {
+  posts {
+    operations {
+      create(title: string optional = "Untitled", cover: string? optional = null, tags: { id: id }[] optional = []) -> {}
+    }
+  }
+}

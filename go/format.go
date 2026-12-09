@@ -224,6 +224,15 @@ func needsSpace(previous, current string) bool {
 	if current == ")" || current == "]" || current == ">" || current == "," || current == "?" || current == "." || current == ":" {
 		return false
 	}
+	// A default literal stands on its own after `=`, so a list or a record
+	// keeps a space there instead of attaching like `T[]`.
+	if previous == "=" {
+		return true
+	}
+	// The next item of a list, such as a nested list in a default.
+	if previous == "," {
+		return true
+	}
 	// A call or a generic application attaches to its name.
 	if current == "(" || current == "[" || current == "<" {
 		return false

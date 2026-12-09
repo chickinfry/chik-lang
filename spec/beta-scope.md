@@ -129,13 +129,13 @@ services {
 }
 ```
 
-The beta operation form has no `public` selector and no `at` address: both are
-later-release features. Input and output fields keep the YAML metadata
-`optional`, `nullable`, `default`, object `fields`, and list `items`, plus the
-`one_of` group map.
+The beta operation form has no `at` address: it is a later-release feature.
+`public` is the beta spelling of the YAML `public: true`. Input and output
+fields keep the YAML metadata `optional`, `nullable`, `default`, object
+`fields`, and list `items`.
 
 ```text
-create(title: string, subtitle: string optional, cover: string? optional)
+create(title: string, subtitle: string optional = "Untitled", cover: string? optional)
   -> { id: id }
 ```
 
@@ -147,10 +147,38 @@ field may be named `optional`.
 `optional` applies to input fields. An output field is always present, so
 `optional` there is `CHK0303`.
 
+Prefix an operation with `public` to let a caller reach it without a session.
+It maps to `services.<service>.operations.<operation>.public: true` in YAML.
+An operation without the prefix is protected when the project declares
+authentication.
+
+A default is written after `=`, last on the field:
+
+```text
+create(title: string optional = "Untitled", tags: { id: id }[] optional = [], note: string? optional = null)
+  -> { id: id }
+```
+
+A default requires `optional` and is allowed on input fields only. It is a
+string, `null`, a list, or a record of literals, and it maps to the field's
+`default` in YAML.
+
 Prefix an operation with `internal` to declare a server-only queue target.
 For example, `internal digest(topic_name: string) -> {}` maps to
 `services.<service>.operations.digest.internal: true` in YAML. The operation
 does not have an HTTP route.
+
+A group says the caller sends exactly one of the fields it names. It is
+written between the parameters and the arrow and maps to the operation's
+`one_of` map in YAML:
+
+```text
+preview(project_id: id, contract: string optional, id: id optional) one_of(target: [contract, id])
+  -> { id: id }
+```
+
+A `one_of` map inside a list field, which groups the fields of each item, has
+no beta form yet.
 
 ## clients.chik
 
@@ -213,7 +241,6 @@ position, exactly as YAML refuses an unknown capability.
 | --- | --- |
 | `routes` block | New capability, not in YAML today. |
 | `at METHOD "path"` | New capability. |
-| `public` selector | The YAML form exists but the beta grammar keeps the current YAML key. |
 | `Page<T>` | New capability. |
 | `union(kind)` | New capability. |
 | `json` | New capability. |

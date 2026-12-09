@@ -1,0 +1,8 @@
+services {
+  account {
+    operations {
+      get_status() -> { status: string }
+      public signup_documents() -> { terms_version: string }
+    }
+  }
+}

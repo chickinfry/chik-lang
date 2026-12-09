@@ -1,0 +1,7 @@
+services {
+  deployment {
+    operations {
+      preview_deployment(project_id: id, contract: string optional, id: id optional) one_of(target: [contract, id]) -> { id: id }
+    }
+  }
+}

@@ -11,8 +11,10 @@ import (
 func TestConvertRefusesLoss(t *testing.T) {
 	cases := []struct{ name, role, source, want string }{
 		{"one_of group", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          rows:\n            type: list\n            optional: true\n            items:\n              a: {type: string, optional: true}\n              b: {type: string, optional: true}\n            one_of: {x: [a, b]}\n", "one_of"},
-		{"input default", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, optional: true, default: \"x\"}\n", "default"},
-		{"public selector", "api", "services:\n  s:\n    operations:\n      o:\n        public: true\n", "public"},
+		{"default without optional", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, default: \"x\"}\n", "default requires optional"},
+		{"default that is not a literal", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, optional: true, default: true}\n", "a default must be a string"},
+		{"public that is not a boolean", "api", "services:\n  s:\n    operations:\n      o:\n        public: \"true\"\n", "public must be true or false"},
+		{"one_of that is not a group map", "api", "services:\n  s:\n    operations:\n      o:\n        one_of: {target: a}\n", "one_of must map group names"},
 		{"operation method", "api", "services:\n  s:\n    operations:\n      o:\n        method: GET\n", "method"},
 		{name: "operation price", role: "api", source: "services:\n  s:\n    operations:\n      o:\n        price: { amount: 0.50, currency: usd }\n", want: "price"},
 		{"not a mapping", "project", "- one\n", "not a mapping"},

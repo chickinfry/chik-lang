@@ -206,3 +206,170 @@ services {
         (record
           (field_list
             (field name: (identifier) type: (primitive_type))))))))
+
+==================
+public operations
+==================
+
+services {
+  posts {
+    operations {
+      public get(id: id) -> { post: Post };
+      internal digest(topic_name: string) -> {};
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter name: (identifier) type: (primitive_type)))
+        (record
+          (field_list
+            (field name: (identifier) type: (identifier)))))
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter name: (identifier) type: (primitive_type)))
+        (record)))))
+
+==================
+input default literals
+==================
+
+services {
+  posts {
+    operations {
+      create(title: string optional = "Untitled", tags: { id: id }[] optional = [], meta: { note: string } optional = { note: "n" }, at: timestamp? optional = null) -> { id: id };
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal (string))))
+          (parameter
+            name: (identifier)
+            type: (type_list
+              element: (record
+                (field_list
+                  (field name: (identifier) type: (primitive_type)))))
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal (literal_list))))
+          (parameter
+            name: (identifier)
+            type: (record
+              (field_list
+                (field name: (identifier) type: (primitive_type))))
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal (literal_record
+                (literal_field_list
+                  (literal_field
+                    name: (identifier)
+                    value: (literal (string))))))))
+          (parameter
+            name: (identifier)
+            type: (type_nullable
+              inner: (primitive_type))
+            optional: (optional_modifier)
+            (default_literal
+              value: (literal))))
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))
+
+==================
+one_of groups
+==================
+
+services {
+  posts {
+    operations {
+      pick(contract: string optional, id: id optional, note: string optional) one_of(target: [contract, id], kind: [id, note]) -> { ok: string };
+    }
+  }
+}
+
+---
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (parameter_list
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier))
+          (parameter
+            name: (identifier)
+            type: (primitive_type)
+            optional: (optional_modifier)))
+        (one_of_clause
+          (one_of_group
+            name: (identifier)
+            member: (identifier)
+            member: (identifier))
+          (one_of_group
+            name: (identifier)
+            member: (identifier)
+            member: (identifier)))
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))
+
+================================================================================
+An operation named public, with and without the public prefix
+================================================================================
+
+services {
+  s {
+    operations {
+      public() -> { id: id }
+      public public() -> { id: id }
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type)))))
+      (operation
+        name: (identifier)
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))

@@ -1,0 +1,9 @@
+services {
+  posts {
+    operations {
+      create(title: string optional=[], tags: { id: id }[] optional=[]) -> { id: id };
+      public   get(id: id)   ->   { id: id };
+      pick(id: id optional, slug: string optional)one_of(target: [id, slug])->{ ok: string }
+    }
+  }
+}

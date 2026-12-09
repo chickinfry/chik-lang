@@ -420,6 +420,9 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 			if operation.Internal {
 				out.WriteString("        internal: true\n")
 			}
+			if operation.Public {
+				out.WriteString("        public: true\n")
+			}
 			// Every parameter belongs to one input mapping. Opening it per
 			// parameter would repeat the key, which YAML rejects.
 			inputOpen := false
@@ -430,11 +433,23 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 						out.WriteString("        input:\n")
 						inputOpen = true
 					}
-					value, err := typeYAML(file, fullType(part), types)
+					value, err := fieldYAML(file, part, types)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(out, "          %s: %s\n", part.Name, withOptional(value, part.Optional))
+					fmt.Fprintf(out, "          %s: %s\n", part.Name, value)
+				case NodeOperationOneOf:
+					// A group belongs to the operation, beside its input.
+					out.WriteString("        one_of:\n")
+					for _, group := range part.Children {
+						var members []string
+						for _, token := range group.Tokens {
+							// Quoted, so a field named like a YAML word such as null
+							// stays a name.
+							members = append(members, fmt.Sprintf("%q", token.Text))
+						}
+						fmt.Fprintf(out, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
+					}
 				case NodeOperationPrice:
 					return &Error{Diagnostics: []Diagnostic{operationPriceUnavailable(part, file.Path)},
 						Sources: map[string]string{file.Path: file.Source}}
@@ -444,11 +459,11 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 					}
 					out.WriteString("        output:\n")
 					for _, field := range part.Children {
-						value, err := typeYAML(file, fullType(field), types)
+						value, err := fieldYAML(file, field, types)
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(out, "          %s: %s\n", field.Name, withOptional(value, field.Optional))
+						fmt.Fprintf(out, "          %s: %s\n", field.Name, value)
 					}
 				}
 			}
@@ -499,6 +514,70 @@ func withOptional(metadata string, optional bool) string {
 	return strings.TrimSuffix(metadata, "}") + ", optional: true}"
 }
 
+// fieldYAML renders a field's metadata: its type, then the optional marker,
+// then the default.
+func fieldYAML(file *File, field *Node, types map[string]*Node) (string, error) {
+	value, err := typeYAML(file, fullType(field), types)
+	if err != nil {
+		return "", err
+	}
+	if field.Default == nil {
+		return withOptional(value, field.Optional), nil
+	}
+	literal, err := literalYAML(file, field.Default)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSuffix(withOptional(value, field.Optional), "}") + ", default: " + literal + "}", nil
+}
+
+// literalYAML renders a default literal as the YAML the compiler reads.
+func literalYAML(file *File, node *Node) (string, error) {
+	if node.Kind != NodeDefaultLiteral || len(node.Children) != 1 {
+		return "", typeError(file, node, "a default is a string, null, a list, or a record of those")
+	}
+	return valueYAML(file, node.Children[0])
+}
+
+// valueYAML renders one literal value: a quoted string, null, a list, or a
+// record.
+func valueYAML(file *File, node *Node) (string, error) {
+	switch {
+	case node.Kind == NodeTypeRef && len(node.Tokens) == 1:
+		if node.Tokens[0].Kind == String {
+			return fmt.Sprintf("%q", node.Tokens[0].Text), nil
+		}
+		if node.Tokens[0].Kind == Ident && node.Tokens[0].Text == "null" {
+			return "null", nil
+		}
+	case node.Kind == NodeTypeList:
+		var items []string
+		for _, item := range node.Children {
+			value, err := valueYAML(file, item)
+			if err != nil {
+				return "", err
+			}
+			items = append(items, value)
+		}
+		return "[" + strings.Join(items, ", ") + "]", nil
+	case node.Kind == NodeTypeRecord && node.Name == "":
+		var entries []string
+		for _, entry := range node.Children {
+			if len(entry.Children) != 1 {
+				return "", typeError(file, entry, "a default is a string, null, a list, or a record of those")
+			}
+			value, err := valueYAML(file, entry.Children[0])
+			if err != nil {
+				return "", err
+			}
+			// Quoted for the same reason as a string value: null is a name here.
+			entries = append(entries, fmt.Sprintf("%q: %s", entry.Name, value))
+		}
+		return "{" + strings.Join(entries, ", ") + "}", nil
+	}
+	return "", typeError(file, node, "a default is a string, null, a list, or a record of those")
+}
+
 // typeYAML renders a type expression as YAML field metadata.
 func typeYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 	if node == nil {
@@ -544,11 +623,11 @@ func listYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string) (string, error) {
 	parts := make([]string, 0, len(record.Children))
 	for _, field := range record.Children {
-		value, err := typeYAML(file, fullType(field), types)
+		value, err := fieldYAML(file, field, types)
 		if err != nil {
 			return "", err
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s", field.Name, withOptional(value, field.Optional)))
+		parts = append(parts, fmt.Sprintf("%s: %s", field.Name, value))
 	}
 	return fmt.Sprintf("{type: %s, %s: {%s}}", kind, key, strings.Join(parts, ", ")), nil
 }

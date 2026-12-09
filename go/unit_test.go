@@ -46,6 +46,23 @@ func TestUnitTextRendersOnlyTheRequestedUnits(t *testing.T) {
 	}
 }
 
+// TestUnitTextCoversTheWholeOperation proves an edit replaces every part of an
+// operation it may carry. A public prefix or a group clause left outside the
+// unit would survive an edit that was meant to remove it.
+func TestUnitTextCoversTheWholeOperation(t *testing.T) {
+	source := "services {\n  s {\n    operations {\n      public pick(a: string optional = \"x\", b: string optional) one_of(target: [a, b]) -> { ok: string }\n    }\n  }\n}\n"
+	merged := []byte("services:\n  s:\n    operations:\n      pick:\n        input:\n          a: {type: string}\n        output:\n          ok: {type: string}\n")
+	units, diagnostics := UnitText("api", merged, []string{"services.s.operations.pick"})
+	if len(diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", diagnostics)
+	}
+	result := Edit(Parse("chik/api.chik", source), []Change{{Path: "services.s.operations.pick", Text: units["services.s.operations.pick"]}})
+	want := "services {\n  s {\n    operations {\n      pick(a: string) -> { ok: string }\n    }\n  }\n}\n"
+	if len(result.Diagnostics) != 0 || result.Source != want {
+		t.Fatalf("edited source:\n%s\nwant:\n%s\ndiagnostics: %+v", result.Source, want, result.Diagnostics)
+	}
+}
+
 // TestUnitTextAppliesToARealFile proves the rendered unit replaces the old one
 // and leaves the rest of the file, including comments, in place.
 func TestUnitTextAppliesToARealFile(t *testing.T) {

@@ -58,6 +58,7 @@ const sample = [
   "  posts {",
   "    operations {",
   '      get(id: id) -> { post: Post } at GET "/v1/posts/{id}";',
+  '      public save(id: id optional = "", slug: string? optional = null) one_of(target: [id, slug]) -> { post: Post };',
   "    }",
   "  }",
   "}",
@@ -79,6 +80,10 @@ const cases = [
   ['"/v1/posts/{id}"', "string.quoted.double.chik"],
   ["project", "keyword.other.role.chik"],
   ["false", "constant.language.boolean.chik"],
+  ["public save(", "keyword.control.chik"],
+  ["one_of(", "keyword.control.chik"],
+  ["save(", "entity.name.function.chik"],
+  ["null", "constant.language.boolean.chik"],
 ];
 
 for (const [needle, expected] of cases) {
