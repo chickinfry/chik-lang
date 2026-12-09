@@ -749,7 +749,7 @@ analytics {
   }
 }
 `,
-			wantCode: CodeOutsideBeta,
+			wantCode: CodeInvalidModifier,
 		},
 		{
 			name: "empty nested record",
@@ -1068,5 +1068,245 @@ analytics {
 	_, nonMapDiags := Convert("analytics", []byte("events:\n  order_paid:\n    from: [server]\n    fields:\n      plan: 123\n"))
 	if len(nonMapDiags) == 0 || nonMapDiags[0].Range.Start.Line != 5 || nonMapDiags[0].Range.Start.Column != 7 {
 		t.Fatalf("expected key span 5:7 for non-mapping analytics field, got %+v", nonMapDiags)
+	}
+}
+
+func TestTypedFieldAliasResolutionAndDiagnosticCodes(t *testing.T) {
+	// Valid scalar alias, alias-of-alias, nullable alias, nullable record alias,
+	// list-of-record alias, and alias in list element for analytics.
+	analyticsValid := `types {
+  BasePlan = string
+  Plan = BasePlan
+  OptionalNote = string?
+  Payload = json
+  Meta = { source: BasePlan }?
+  Row = { sku: Plan, note: OptionalNote }
+  RowAlias = Row
+  Rows = RowAlias[]
+}
+
+analytics {
+  collection {
+    events: true
+    consent: "required"
+  }
+  events {
+    order_paid {
+      from: ["server"]
+      fields: {
+        plan: Plan,
+        optional_plan: Plan?,
+        note: OptionalNote,
+        payload: Payload,
+        meta: Meta,
+        items: RowAlias[],
+        more_items: Rows?,
+      }
+    }
+  }
+}
+`
+	aFile := Parse("chik/analytics.chik", analyticsValid)
+	if len(aFile.Diagnostics) != 0 {
+		t.Fatalf("valid analytics aliases rejected by Parse: %+v", aFile.Diagnostics)
+	}
+	aYAML, err := ToYAML(aFile)
+	if err != nil {
+		t.Fatalf("valid analytics aliases rejected by ToYAML: %v", err)
+	}
+	for _, want := range []string{
+		"plan: {type: string}",
+		"optional_plan: {type: string, nullable: true}",
+		"note: {type: string, nullable: true}",
+		"payload: {type: json}",
+		"meta: {type: object, fields: {source: {type: string}}, nullable: true}",
+		"items: {type: list, items: {sku: {type: string}, note: {type: string, nullable: true}}}",
+		"more_items: {type: list, items: {sku: {type: string}, note: {type: string, nullable: true}}, nullable: true}",
+	} {
+		if !strings.Contains(string(aYAML), want) {
+			t.Fatalf("expected %q in analytics YAML:\n%s", want, aYAML)
+		}
+	}
+
+	// Valid scalar alias, alias-of-alias, nullable alias, nullable record alias,
+	// and alias in list element for streams.
+	streamsValid := `types {
+  BaseCode = string
+  Code = BaseCode
+  OptionalTag = string?
+  Meta = { source: BaseCode }?
+  Row = { sku: Code, tag: OptionalTag }
+  RowAlias = Row
+}
+
+streams {
+  orders {
+    retention_days: 30
+    fields: {
+      code: Code,
+      optional_code: Code?,
+      tag: OptionalTag,
+      meta: Meta,
+      items: RowAlias[],
+    }
+  }
+}
+`
+	sFile := Parse("chik/streams.chik", streamsValid)
+	if len(sFile.Diagnostics) != 0 {
+		t.Fatalf("valid stream aliases rejected by Parse: %+v", sFile.Diagnostics)
+	}
+	sYAML, err := ToYAML(sFile)
+	if err != nil {
+		t.Fatalf("valid stream aliases rejected by ToYAML: %v", err)
+	}
+	for _, want := range []string{
+		"code: {type: string}",
+		"optional_code: {type: string, nullable: true}",
+		"tag: {type: string, nullable: true}",
+		"meta: {type: object, fields: {source: {type: string}}, nullable: true}",
+		"items: {type: list, items: {sku: {type: string}, tag: {type: string, nullable: true}}}",
+	} {
+		if !strings.Contains(string(sYAML), want) {
+			t.Fatalf("expected %q in streams YAML:\n%s", want, sYAML)
+		}
+	}
+
+	// Invalid alias combinations must be rejected by both Parse and ToYAML.
+	invalidAliases := []struct {
+		name   string
+		path   string
+		source string
+	}{
+		{
+			name:   "analytics double nullable scalar alias",
+			path:   "chik/analytics.chik",
+			source: "types {\n  Opt = string?\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { note: Opt? }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "analytics double nullable record alias",
+			path:   "chik/analytics.chik",
+			source: "types {\n  Maybe = { a: string }?\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { meta: Maybe? }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "analytics scalar alias in list",
+			path:   "chik/analytics.chik",
+			source: "types {\n  Tag = string\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { tags: Tag[] }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "analytics nullable record alias in list",
+			path:   "chik/analytics.chik",
+			source: "types {\n  MaybeRow = { a: string }?\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: MaybeRow[] }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "analytics nested list through alias",
+			path:   "chik/analytics.chik",
+			source: "types {\n  Rows = { a: string }[]\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { grid: Rows[] }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "analytics keyword alias",
+			path:   "chik/analytics.chik",
+			source: "types {\n  P = Page\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { p: P }\n    }\n  }\n}\n",
+		},
+		{
+			name:   "stream json scalar alias",
+			path:   "chik/streams.chik",
+			source: "types {\n  Payload = json\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { payload: Payload }\n  }\n}\n",
+		},
+		{
+			name:   "stream double nullable scalar alias",
+			path:   "chik/streams.chik",
+			source: "types {\n  Opt = string?\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { note: Opt? }\n  }\n}\n",
+		},
+	}
+	for _, tc := range invalidAliases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Parse(tc.path, tc.source)
+			if len(f.Diagnostics) == 0 || f.Diagnostics[0].Code != CodeOutsideBeta {
+				t.Fatalf("expected %s from Parse, got %+v", CodeOutsideBeta, f.Diagnostics)
+			}
+			if _, err := ToYAML(f); err == nil {
+				t.Fatalf("expected ToYAML error for %s", tc.name)
+			}
+		})
+	}
+
+	// Unknown and cyclic types must keep CodeUnknownType / CodeCyclicType
+	// on both Parse and ToYAML (never downgraded to CodeOutsideBeta).
+	codeCases := []struct {
+		name     string
+		path     string
+		source   string
+		wantCode string
+	}{
+		{
+			name:     "analytics unknown field ref",
+			path:     "chik/analytics.chik",
+			source:   "analytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: Nope }\n    }\n  }\n}\n",
+			wantCode: CodeUnknownType,
+		},
+		{
+			name:     "analytics unknown list element",
+			path:     "chik/analytics.chik",
+			source:   "analytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: Nope[] }\n    }\n  }\n}\n",
+			wantCode: CodeUnknownType,
+		},
+		{
+			name:     "analytics unknown alias chain",
+			path:     "chik/analytics.chik",
+			source:   "types {\n  Alias = Nope\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: Alias }\n    }\n  }\n}\n",
+			wantCode: CodeUnknownType,
+		},
+		{
+			name:     "analytics direct cyclic alias",
+			path:     "chik/analytics.chik",
+			source:   "types {\n  A = B\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { x: A }\n    }\n  }\n}\n",
+			wantCode: CodeCyclicType,
+		},
+		{
+			name:     "analytics cyclic alias in list",
+			path:     "chik/analytics.chik",
+			source:   "types {\n  A = B\n  B = A\n}\nanalytics {\n  events {\n    e {\n      from: [\"web\"]\n      fields: { items: A[] }\n    }\n  }\n}\n",
+			wantCode: CodeCyclicType,
+		},
+		{
+			name:     "stream unknown field ref",
+			path:     "chik/streams.chik",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { x: Nope }\n  }\n}\n",
+			wantCode: CodeUnknownType,
+		},
+		{
+			name:     "stream unknown list element",
+			path:     "chik/streams.chik",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { items: Nope[] }\n  }\n}\n",
+			wantCode: CodeUnknownType,
+		},
+		{
+			name:     "stream direct cyclic alias",
+			path:     "chik/streams.chik",
+			source:   "types {\n  A = B\n  B = A\n}\nstreams {\n  orders {\n    retention_days: 30\n    fields: { x: A }\n  }\n}\n",
+			wantCode: CodeCyclicType,
+		},
+	}
+	for _, tc := range codeCases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := Parse(tc.path, tc.source)
+			if len(f.Diagnostics) == 0 {
+				t.Fatalf("expected %s diagnostic from Parse, got none", tc.wantCode)
+			}
+			for _, d := range f.Diagnostics {
+				if d.Code != tc.wantCode {
+					t.Fatalf("expected only %s from Parse, got %+v", tc.wantCode, f.Diagnostics)
+				}
+			}
+			_, err := ToYAML(f)
+			if err == nil {
+				t.Fatalf("expected ToYAML error for %s", tc.name)
+			}
+			renderErr, ok := err.(*Error)
+			if !ok || len(renderErr.Diagnostics) == 0 || renderErr.Diagnostics[0].Code != tc.wantCode {
+				t.Fatalf("expected ToYAML diagnostic %s, got %#v", tc.wantCode, err)
+			}
+		})
 	}
 }

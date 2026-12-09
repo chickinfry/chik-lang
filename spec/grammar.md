@@ -42,7 +42,7 @@ types      = "types", "{", {type_decl, [semi]}, "}" ;
 services   = "services", "{", {service}, "}" ;
 routes     = "routes", "{", {route, [semi]}, "}" ;
 
-type_decl  = TypeName, "=", (record | union) ;
+type_decl  = TypeName, "=", (type | union) ;
 service    = name, "{", "operations", "{", {operation, [semi]}, "}", "}" ;
 operation  = ["public" | "internal"], name, "(", [fields], ")", [one_of], "->", record, ["at", method, path] ;
 one_of     = "one_of", "(", group, {",", group}, [","], ")" ;

@@ -140,7 +140,7 @@
           "members": [
             {
               "type": "SYMBOL",
-              "name": "record"
+              "name": "_type"
             },
             {
               "type": "SYMBOL",
