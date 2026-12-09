@@ -354,7 +354,7 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 					if value == nil || value.Kind != NodeTypeRef || len(value.Tokens) != 1 || value.Tokens[0].Kind != String ||
 						!lowerSnake.MatchString(value.Tokens[0].Text) || len(value.Tokens[0].Text) > 63 {
 						effectiveTable = ""
-						report(CodeInvalidName, entry.Path, entry.Range, "table must be a lower_snake_case identifier of at most 63 characters")
+						report(CodeInvalidName, entry.Path, entry.Range, "table must be a quoted lower_snake_case string of at most 63 characters")
 					} else if isReservedStreamIdent(value.Tokens[0].Text) {
 						effectiveTable = ""
 						report(CodeReservedName, entry.Path, entry.Range, fmt.Sprintf("table name %q is reserved", value.Tokens[0].Text))
@@ -416,7 +416,7 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 				}
 				continue
 			case recordNotRecord:
-				report(CodeEmptyRecord, fieldsEntry.Path, fieldsEntry.Range, "fields must be a non-empty record type")
+				report(CodeEmptyRecord, fieldsEntry.Path, fieldsEntry.Range, "fields must be a non-empty record type (lists and scalar types are not allowed)")
 				continue
 			}
 			if len(record.Children) == 0 {
@@ -475,14 +475,14 @@ func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, p
 			continue
 		}
 		if typ.Kind == NodeTypeNullable {
-			typ = child(typ, 0)
+			typ = innerType(typ)
 			if typ == nil {
 				continue
 			}
 		}
 		switch typ.Kind {
 		case NodeTypeList:
-			elem := child(typ, 0)
+			elem := innerType(typ)
 			if elem == nil {
 				report(CodeOutsideBeta, fieldPath, typ.Range, "stream list fields must declare object items")
 				continue

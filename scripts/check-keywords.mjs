@@ -39,15 +39,19 @@ function grammarKeywords() {
     throw new Error("_block is not a choice in src/grammar.json");
   }
   for (const member of blockRule.members) {
-    if (member.type !== "SYMBOL" || member.name === "config_block" || apiBlockRules.has(member.name)) continue;
-    const target = unwrapPrecedence(grammar.rules[member.name]);
+    const unwrapped = unwrapPrecedence(member);
+    if (!unwrapped || unwrapped.type !== "SYMBOL") {
+      throw new Error(`_block contains a non-symbol member (${unwrapped?.type ?? "missing"}) in src/grammar.json`);
+    }
+    if (unwrapped.name === "config_block" || apiBlockRules.has(unwrapped.name)) continue;
+    const target = unwrapPrecedence(grammar.rules[unwrapped.name]);
     if (target && target.type === "STRING") {
       roles.push(target.value);
       continue;
     }
     const lead = target && target.type === "SEQ" ? unwrapPrecedence(target.members[0]) : null;
     if (!lead || lead.type !== "STRING") {
-      throw new Error(`_block member ${member.name} has no leading string keyword in src/grammar.json`);
+      throw new Error(`_block member ${unwrapped.name} has no leading string keyword in src/grammar.json`);
     }
     roles.push(lead.value);
   }

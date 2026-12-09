@@ -23,6 +23,7 @@ streams {
       streams: string,
       note: string? optional,
       customer: Customer,
+      buyers: Buyer[],
       meta: {
         source: string,
       }
@@ -53,6 +54,7 @@ streams {
       streams: {type: string}
       note: {type: string, nullable: true, optional: true}
       customer: {type: object, fields: {email: {type: string}, tier: {type: string, nullable: true, optional: true}}}
+      buyers: {type: list, items: {email: {type: string}, tier: {type: string, nullable: true, optional: true}}}
       meta: {type: object, fields: {source: {type: string}}}
   "audits":
     retention_days: 30
@@ -101,12 +103,15 @@ streams {
 		t.Fatalf("unexpected UnitText output: %+v", units)
 	}
 
-	// Duplicate stream field reports a non-empty Diagnostic.Path.
+	// Duplicate stream field reports a non-empty Diagnostic.Path and renders the .chik source line.
 	dupFile := Parse("chik/streams.chik", "streams {\n  orders {\n    retention_days: 30\n    fields: { order_id: id, order_id: string }\n  }\n}\n")
 	_, dupErr := ToYAML(dupFile)
 	var langErr *Error
 	if !errors.As(dupErr, &langErr) || len(langErr.Diagnostics) == 0 || langErr.Diagnostics[0].Path != "streams.orders.fields.order_id" {
 		t.Fatalf("duplicate field error = %+v, want Diagnostic.Path = streams.orders.fields.order_id", dupErr)
+	}
+	if !strings.Contains(dupErr.Error(), "fields: { order_id: id, order_id: string }") {
+		t.Fatalf("ToYAML error missing .chik source line:\n%s", dupErr.Error())
 	}
 
 	// insertionPoint supports inserting a new stream inside streams { ... }.
@@ -210,6 +215,41 @@ func TestStreamsRejectsInvalidDeclarations(t *testing.T) {
 			wantCode: CodeOutsideBeta,
 			wantPath: "streams.orders.fields.tags",
 			wantMsg:  "object items",
+		},
+		{
+			name:     "nullable scalar list rejected",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { tags: string[]? }\n  }\n}\n",
+			wantCode: CodeOutsideBeta,
+			wantPath: "streams.orders.fields.tags",
+			wantMsg:  "object items",
+		},
+		{
+			name:     "nullable object list inner error keeps items path",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { items: { bad: json }[]? }\n  }\n}\n",
+			wantCode: CodeOutsideBeta,
+			wantPath: "streams.orders.fields.items.items.bad",
+			wantMsg:  "unsupported stream field type",
+		},
+		{
+			name:     "nested object list rejected",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { grid: { a: string }[][] }\n  }\n}\n",
+			wantCode: CodeOutsideBeta,
+			wantPath: "streams.orders.fields.grid",
+			wantMsg:  "object items",
+		},
+		{
+			name:     "nullable list item rejected",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { items: { a: string }?[] }\n  }\n}\n",
+			wantCode: CodeOutsideBeta,
+			wantPath: "streams.orders.fields.items",
+			wantMsg:  "object items",
+		},
+		{
+			name:     "double nullable rejected",
+			source:   "streams {\n  orders {\n    retention_days: 30\n    fields: { note: string?? }\n  }\n}\n",
+			wantCode: CodeOutsideBeta,
+			wantPath: "streams.orders.fields.note",
+			wantMsg:  "unsupported stream field type",
 		},
 		{
 			name:     "missing retention_days",
@@ -327,6 +367,51 @@ func TestConvertStreamsRefusesUnknownKeysAndUnsupportedClauses(t *testing.T) {
 			name:    "duplicate retention_days key",
 			yaml:    "streams:\n  orders:\n    retention_days: 30\n    retention_days: 60\n    fields:\n      order_id: {type: id}\n",
 			wantMsg: "retention_days is declared twice",
+		},
+		{
+			name:    "missing field type",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      order_id: {optional: true}\n",
+			wantMsg: "stream field requires type",
+		},
+		{
+			name:    "non-mapping field",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      order_id: 123\n",
+			wantMsg: "stream field must be a mapping",
+		},
+		{
+			name:    "misplaced fields on scalar",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      order_id: {type: id, fields: {secret: {type: string}}}\n",
+			wantMsg: "fields is only allowed on object fields",
+		},
+		{
+			name:    "misplaced items on object",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      customer: {type: object, fields: {email: {type: string}}, items: {x: {type: string}}}\n",
+			wantMsg: "items is only allowed on list fields",
+		},
+		{
+			name:    "list missing items",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      tags: {type: list, nullable: true}\n",
+			wantMsg: "list field requires a non-empty items mapping",
+		},
+		{
+			name:    "non-boolean optional",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      note: {type: string, optional: \"yes\"}\n",
+			wantMsg: "optional must be true or false",
+		},
+		{
+			name:    "non-boolean nullable",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      note: {type: string, nullable: \"true\"}\n",
+			wantMsg: "nullable must be true or false",
+		},
+		{
+			name:    "duplicate type key in field",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      note: {type: id, type: string}\n",
+			wantMsg: "type is declared twice",
+		},
+		{
+			name:    "duplicate field name in YAML carries path",
+			yaml:    "streams:\n  orders:\n    retention_days: 30\n    fields:\n      order_id: {type: id}\n      order_id: {type: string}\n",
+			wantMsg: "declared twice",
 		},
 	}
 	for _, tc := range cases {

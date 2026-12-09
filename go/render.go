@@ -617,19 +617,15 @@ func typeYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 // record, expanded in place when the element names a declared type.
 func listYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 	element := innerType(node)
-	if element != nil && element.Kind == NodeTypeRef {
-		if declared := types[element.Name]; declared != nil {
-			element = innerType(declared)
-		}
-	}
-	if element == nil || element.Kind != NodeTypeRecord {
+	record := resolveRecordType(element, types)
+	if record == nil {
 		name := "this element"
 		if element != nil && element.Name != "" {
 			name = element.Name
 		}
 		return "", typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", name))
 	}
-	return recordYAML(file, element, types, "list", "items")
+	return recordYAML(file, record, types, "list", "items")
 }
 
 func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string) (string, error) {
@@ -715,7 +711,7 @@ func resolveRecordType(node *Node, types map[string]*Node) *Node {
 
 func renderStreams(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
 	if diags := checkStreams(file, types, true); len(diags) != 0 {
-		return &Error{Diagnostics: diags}
+		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
 	if len(block.Children) == 0 {
 		out.WriteString("streams: {}\n")
@@ -758,7 +754,7 @@ func renderStreams(file *File, out *strings.Builder, block *Node, types map[stri
 
 func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
 	if diags := checkAnalytics(file, types, true); len(diags) != 0 {
-		return &Error{Diagnostics: diags}
+		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
 	var collectionSection, eventsSection *Node
 	for _, section := range block.Children {
@@ -826,7 +822,7 @@ func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[st
 
 func renderSurveys(file *File, out *strings.Builder, block *Node) error {
 	if diags := checkSurveys(file); len(diags) != 0 {
-		return &Error{Diagnostics: diags}
+		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
 	if len(block.Children) == 0 {
 		out.WriteString("surveys: {}\n")

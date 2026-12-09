@@ -281,14 +281,37 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	if node == nil {
 		return
 	}
+	if context == streamsField && node.Kind != yaml.MappingNode {
+		c.refuse(path, "stream field must be a mapping")
+		return
+	}
 	switch node.Kind {
 	case yaml.MappingNode:
-		declaration := context == apiOperation || context == apiInputField || context == apiOutputField || context == streamsField || context == analyticsField
+		declaration := context == apiOperation || context == apiInputField || context == apiOutputField
 		if context == apiOperation {
 			c.checkInternalOperation(node, path)
 		}
 		if declaration {
 			c.checkRepeatedClauses(node, path)
+		}
+		if context == streamsFieldNames {
+			seen := map[string]bool{}
+			for _, entry := range pairs(node) {
+				child := path + "." + entry.name
+				if entry.key.Tag != "!!str" || !lowerSnake.MatchString(entry.name) {
+					c.refuseKey(child, fmt.Sprintf("field name %q must be a lower_snake_case identifier", entry.name), entry.key)
+				}
+				if seen[entry.name] {
+					c.refuseKey(child, fmt.Sprintf("field %q is declared twice", entry.name), entry.key)
+				}
+				seen[entry.name] = true
+				c.walk(entry.node, child, streamsField)
+			}
+			return
+		}
+		if context == streamsField {
+			c.checkStreamsField(node, path)
+			return
 		}
 		seenAnalyticsFieldKeys := map[string]bool{}
 		for _, entry := range pairs(node) {
@@ -305,20 +328,6 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 				case "table", "partition_by", "retention_days", "fields":
 				default:
 					c.refuseKey(child, fmt.Sprintf("unknown stream key %q", entry.name), entry.key)
-					continue
-				}
-			}
-			if context == streamsField {
-				switch entry.name {
-				case "type", "optional", "nullable", "fields", "items":
-				case "one_of":
-					c.refuseKey(child, "one_of is not allowed on stream fields", entry.key)
-					continue
-				case "default":
-					c.refuseKey(child, "default is not allowed on stream fields", entry.key)
-					continue
-				default:
-					c.refuseKey(child, fmt.Sprintf("unknown stream field key %q", entry.name), entry.key)
 					continue
 				}
 			}
@@ -364,7 +373,7 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 			if context == apiOperation && entry.name == "price" {
 				c.refuse(child, operationPriceUnavailableMessage)
 			}
-			if declaration && context != streamsField && context != analyticsField {
+			if declaration {
 				c.checkKey(entry.name, child, entry.node, node, context)
 			}
 			c.walk(entry.node, child, context.child(entry.name))
@@ -380,6 +389,84 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 	case yaml.AliasNode:
 		c.refuse(path, "an alias has no .chik form")
+	}
+}
+
+// checkStreamsField validates one YAML stream field mapping strictly so
+// conversion never drops keys, coerces wrong scalar tags, or invents a type.
+func (c *convertCheck) checkStreamsField(node *yaml.Node, path string) {
+	seen := map[string]bool{}
+	var typeName string
+	var typeNode, fieldsNode, itemsNode *yaml.Node
+	for _, entry := range pairs(node) {
+		child := path + "." + entry.name
+		if seen[entry.name] {
+			c.refuseKey(child, entry.name+" is declared twice", entry.key)
+			continue
+		}
+		seen[entry.name] = true
+		switch entry.name {
+		case "type":
+			typeNode = entry.node
+			if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!str" {
+				c.refuseKey(child, "stream field type must be a string", entry.key)
+				continue
+			}
+			switch entry.node.Value {
+			case "id", "string", "timestamp", "object", "list":
+				typeName = entry.node.Value
+			default:
+				c.refuseKey(child, fmt.Sprintf("unsupported stream field type %q", entry.node.Value), entry.key)
+			}
+		case "optional", "nullable":
+			if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!bool" {
+				c.refuseKey(child, entry.name+" must be true or false", entry.key)
+			}
+		case "fields":
+			fieldsNode = entry.node
+		case "items":
+			itemsNode = entry.node
+		case "one_of":
+			c.refuseKey(child, "one_of is not allowed on stream fields", entry.key)
+		case "default":
+			c.refuseKey(child, "default is not allowed on stream fields", entry.key)
+		default:
+			c.refuseKey(child, fmt.Sprintf("unknown stream field key %q", entry.name), entry.key)
+		}
+	}
+	if typeNode == nil {
+		c.refuse(path, "stream field requires type")
+		return
+	}
+	if typeName == "" {
+		return
+	}
+	switch typeName {
+	case "object":
+		if itemsNode != nil {
+			c.refuse(path+".items", "items is only allowed on list fields")
+		}
+		if fieldsNode == nil || fieldsNode.Kind != yaml.MappingNode || len(fieldsNode.Content) == 0 {
+			c.refuse(path+".fields", "object field requires a non-empty fields mapping")
+		} else {
+			c.walk(fieldsNode, path+".fields", streamsFieldNames)
+		}
+	case "list":
+		if fieldsNode != nil {
+			c.refuse(path+".fields", "fields is only allowed on object fields")
+		}
+		if itemsNode == nil || itemsNode.Kind != yaml.MappingNode || len(itemsNode.Content) == 0 {
+			c.refuse(path+".items", "list field requires a non-empty items mapping")
+		} else {
+			c.walk(itemsNode, path+".items", streamsFieldNames)
+		}
+	default:
+		if fieldsNode != nil {
+			c.refuse(path+".fields", "fields is only allowed on object fields")
+		}
+		if itemsNode != nil {
+			c.refuse(path+".items", "items is only allowed on list fields")
+		}
 	}
 }
 

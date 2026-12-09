@@ -1,0 +1,6 @@
+streams {
+  orders {
+    retention_days: 30
+    fields: { grid: { a: string }[][] }
+  }
+}
