@@ -529,6 +529,58 @@ func TestConvertAnalyticsFieldLosslessAndYAML12Booleans(t *testing.T) {
 			name: "non-boolean nullable",
 			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan:\n        type: string\n        nullable: \"yes\"\n",
 		},
+		{
+			name: "missing type",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      note:\n        optional: true\n",
+		},
+		{
+			name: "fields on scalar",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan:\n        type: string\n        fields:\n          dropped:\n            type: string\n",
+		},
+		{
+			name: "items on scalar",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      plan:\n        type: string\n        items:\n          dropped:\n            type: string\n",
+		},
+		{
+			name: "items on object",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      meta:\n        type: object\n        fields:\n          a:\n            type: string\n        items:\n          dropped:\n            type: string\n",
+		},
+		{
+			name: "fields on list",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      entries:\n        type: list\n        items:\n          a:\n            type: string\n        fields:\n          dropped:\n            type: string\n",
+		},
+		{
+			name: "list missing items",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      tags:\n        type: list\n",
+		},
+		{
+			name: "list empty items",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      tags:\n        type: list\n        items: {}\n",
+		},
+		{
+			name: "object missing fields",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      meta:\n        type: object\n",
+		},
+		{
+			name: "object empty fields",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      meta:\n        type: object\n        fields: {}\n",
+		},
+		{
+			name: "unsupported keyword type Page",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      page:\n        type: Page\n",
+		},
+		{
+			name: "malformed type with modifiers",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      note:\n        type: \"string??\"\n",
+		},
+		{
+			name: "non-snake field name",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      OrderId:\n        type: id\n",
+		},
+		{
+			name: "nested non-snake field name",
+			yaml: "events:\n  order_paid:\n    from: [server]\n    fields:\n      meta:\n        type: object\n        fields:\n          SubKey:\n            type: string\n",
+		},
 	}
 	for _, tc := range badCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -538,9 +590,261 @@ func TestConvertAnalyticsFieldLosslessAndYAML12Booleans(t *testing.T) {
 		})
 	}
 
+	// Valid json, nested object, and object-list fields must convert losslessly.
+	richYAML := []byte("events:\n  order_paid:\n    from: [server]\n    fields:\n      payload:\n        type: json\n        optional: true\n      meta:\n        type: object\n        fields:\n          source:\n            type: string\n      items:\n        type: list\n        nullable: true\n        items:\n          sku:\n            type: string\n")
+	richChik, richDiags := Convert("analytics", richYAML)
+	if len(richDiags) != 0 {
+		t.Fatalf("Convert(analytics rich fields) failed: %+v", richDiags)
+	}
+	if _, err := ToYAML(Parse("chik/analytics.chik", richChik)); err != nil {
+		t.Fatalf("ToYAML(converted analytics rich fields) failed: %v\n%s", err, richChik)
+	}
+
 	// Missing required key should report exactly one diagnostic, not duplicated by double Check.
 	_, missingDiags := Convert("analytics", []byte("events:\n  order_paid: {}\n"))
 	if len(missingDiags) != 1 {
 		t.Fatalf("expected exactly 1 diagnostic for missing from, got %d: %+v", len(missingDiags), missingDiags)
+	}
+}
+
+func TestAnalyticsStrictTypedFieldContract(t *testing.T) {
+	badCases := []struct {
+		name     string
+		source   string
+		wantCode string
+	}{
+		{
+			name: "double nullable",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { note: string?? }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "scalar list",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { tags: string[] }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "nullable scalar list",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { tags: string[]? }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "nested list",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { grid: { a: string }[][] }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "nullable list item",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { items: { a: string }?[] }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "non-record list type alias",
+			source: `types {
+  Tags = string[]
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { tags: Tags }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "keyword type Page",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { page: Page }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "keyword type map",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { extra: map }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "keyword type union",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { choice: union }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "nullable record alias hiding default",
+			source: `types {
+  Bad = { a: string optional = "x" }?
+}
+
+analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { meta: Bad }
+    }
+  }
+}
+`,
+			wantCode: CodeOutsideBeta,
+		},
+		{
+			name: "empty nested record",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { meta: {} }
+    }
+  }
+}
+`,
+			wantCode: CodeEmptyRecord,
+		},
+		{
+			name: "non-snake field name",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { OrderId: id }
+    }
+  }
+}
+`,
+			wantCode: CodeInvalidName,
+		},
+		{
+			name: "nested non-snake field name",
+			source: `analytics {
+  events {
+    signup {
+      from: ["web"]
+      fields: { meta: { SubKey: string } }
+    }
+  }
+}
+`,
+			wantCode: CodeInvalidName,
+		},
+	}
+
+	for _, tc := range badCases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse("chik/analytics.chik", tc.source)
+			if len(file.Diagnostics) == 0 {
+				t.Fatalf("Parse accepted invalid analytics fields for %s", tc.name)
+			}
+			found := false
+			for _, d := range file.Diagnostics {
+				if d.Code == tc.wantCode {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("expected diagnostic %s for %s, got %+v", tc.wantCode, tc.name, file.Diagnostics)
+			}
+			if _, err := ToYAML(file); err == nil {
+				t.Fatalf("ToYAML accepted invalid analytics fields for %s", tc.name)
+			}
+		})
+	}
+
+	valid := `types {
+  LineItem = {
+    sku: string,
+    payload: json? optional,
+  }
+}
+
+analytics {
+  events {
+    checkout_done {
+      from: ["web", "server"]
+      fields: {
+        order_id: id,
+        created_at: timestamp,
+        raw: json? optional,
+        meta: { source: string }?,
+        items: LineItem[]? optional,
+      }
+    }
+  }
+}
+`
+	file := Parse("chik/analytics.chik", valid)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("valid analytics fields rejected by Parse: %+v", file.Diagnostics)
+	}
+	yml, err := ToYAML(file)
+	if err != nil {
+		t.Fatalf("valid analytics fields rejected by ToYAML: %v", err)
+	}
+	if _, diags := Convert("analytics", []byte(yml)); len(diags) != 0 {
+		t.Fatalf("valid analytics YAML round-trip rejected by Convert: %+v\n%s", diags, yml)
 	}
 }

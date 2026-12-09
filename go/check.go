@@ -430,6 +430,94 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 	return diags
 }
 
+var (
+	streamScalarTypes = map[string]bool{
+		"id":        true,
+		"string":    true,
+		"timestamp": true,
+	}
+	analyticsScalarTypes = map[string]bool{
+		"id":        true,
+		"string":    true,
+		"timestamp": true,
+		"json":      true,
+	}
+)
+
+// checkTypedFieldType enforces the shared typed-field modifier and type contract
+// for streams and analytics events: at most one trailing `?` (via innerType),
+// object-only lists, allowed scalar built-ins (no keyword types like Page/map/union),
+// and named record references.
+func checkTypedFieldType(
+	file *File,
+	types map[string]*Node,
+	typ *Node,
+	fieldPath string,
+	kindLabel string,
+	allowedScalars map[string]bool,
+	checkNested func(record *Node, nestedPath string),
+	forRender bool,
+	diags *[]Diagnostic,
+) {
+	if typ == nil {
+		return
+	}
+	report := func(code, diagPath string, at Range, message string) {
+		*diags = append(*diags, Diagnostic{
+			Code:     code,
+			Severity: "error",
+			File:     file.Path,
+			Path:     diagPath,
+			Range:    at,
+			Message:  message,
+		})
+	}
+	if typ.Kind == NodeTypeNullable {
+		typ = innerType(typ)
+		if typ == nil {
+			return
+		}
+	}
+	switch typ.Kind {
+	case NodeTypeList:
+		elem := innerType(typ)
+		if elem == nil {
+			report(CodeOutsideBeta, fieldPath, typ.Range, kindLabel+" list fields must declare object items")
+			return
+		}
+		elemRecord, status := resolveRecordTypeStatus(elem, types)
+		switch status {
+		case recordUnknownType, recordCyclicType:
+			if forRender {
+				report(CodeOutsideBeta, fieldPath, typ.Range, kindLabel+" list fields must declare object items")
+			}
+		case recordNotRecord:
+			report(CodeOutsideBeta, fieldPath, typ.Range, kindLabel+" list fields must declare object items")
+		default:
+			checkNested(elemRecord, fieldPath+".items")
+		}
+	case NodeTypeRecord:
+		checkNested(typ, fieldPath+".fields")
+	case NodeTypeRef:
+		if allowedScalars[typ.Name] {
+			return
+		}
+		resolved, status := resolveRecordTypeStatus(typ, types)
+		switch status {
+		case recordResolved:
+			checkNested(resolved, fieldPath+".fields")
+		case recordUnknownType, recordCyclicType:
+			if forRender {
+				report(CodeOutsideBeta, fieldPath, typ.Range, fmt.Sprintf("unsupported %s field type %q", kindLabel, typ.Name))
+			}
+		default:
+			report(CodeOutsideBeta, fieldPath, typ.Range, fmt.Sprintf("unsupported %s field type %q", kindLabel, typ.Name))
+		}
+	default:
+		report(CodeOutsideBeta, fieldPath, typ.Range, "unsupported "+kindLabel+" field type")
+	}
+}
+
 func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, path string, depth int, topLevel bool, total *int, forRender bool, diags *[]Diagnostic) {
 	report := func(code, diagPath string, at Range, message string) {
 		*diags = append(*diags, Diagnostic{
@@ -470,55 +558,19 @@ func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, p
 		if field.Default != nil {
 			report(CodeInvalidModifier, fieldPath, field.Default.Range, "default values are not allowed on stream fields")
 		}
-		typ := fullType(field)
-		if typ == nil {
-			continue
-		}
-		if typ.Kind == NodeTypeNullable {
-			typ = innerType(typ)
-			if typ == nil {
-				continue
-			}
-		}
-		switch typ.Kind {
-		case NodeTypeList:
-			elem := innerType(typ)
-			if elem == nil {
-				report(CodeOutsideBeta, fieldPath, typ.Range, "stream list fields must declare object items")
-				continue
-			}
-			elemRecord, status := resolveRecordTypeStatus(elem, types)
-			switch status {
-			case recordUnknownType, recordCyclicType:
-				if forRender {
-					report(CodeOutsideBeta, fieldPath, typ.Range, "stream list fields must declare object items")
-				}
-			case recordNotRecord:
-				report(CodeOutsideBeta, fieldPath, typ.Range, "stream list fields must declare object items")
-			default:
-				checkStreamRecordFields(file, types, elemRecord, fieldPath+".items", depth+1, false, total, forRender, diags)
-			}
-		case NodeTypeRecord:
-			checkStreamRecordFields(file, types, typ, fieldPath+".fields", depth+1, false, total, forRender, diags)
-		case NodeTypeRef:
-			switch typ.Name {
-			case "id", "string", "timestamp":
-			default:
-				resolved, status := resolveRecordTypeStatus(typ, types)
-				switch status {
-				case recordResolved:
-					checkStreamRecordFields(file, types, resolved, fieldPath+".fields", depth+1, false, total, forRender, diags)
-				case recordUnknownType, recordCyclicType:
-					if forRender {
-						report(CodeOutsideBeta, fieldPath, typ.Range, fmt.Sprintf("unsupported stream field type %q", typ.Name))
-					}
-				default:
-					report(CodeOutsideBeta, fieldPath, typ.Range, fmt.Sprintf("unsupported stream field type %q", typ.Name))
-				}
-			}
-		default:
-			report(CodeOutsideBeta, fieldPath, typ.Range, "unsupported stream field type")
-		}
+		checkTypedFieldType(
+			file,
+			types,
+			fullType(field),
+			fieldPath,
+			"stream",
+			streamScalarTypes,
+			func(nested *Node, nestedPath string) {
+				checkStreamRecordFields(file, types, nested, nestedPath, depth+1, false, total, forRender, diags)
+			},
+			forRender,
+			diags,
+		)
 	}
 }
 
@@ -656,6 +708,10 @@ func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node
 			Message:  message,
 		})
 	}
+	if len(record.Children) == 0 {
+		report(CodeEmptyRecord, path, record.Range, "must declare at least one field")
+		return
+	}
 	seen := map[string]bool{}
 	for _, field := range record.Children {
 		fieldPath := path + "." + field.Name
@@ -663,57 +719,25 @@ func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node
 			report(CodeDuplicateName, fieldPath, field.Range, "field "+field.Name+" is declared twice")
 		}
 		seen[field.Name] = true
+		if !lowerSnake.MatchString(field.Name) {
+			report(CodeInvalidName, fieldPath, field.Range, fmt.Sprintf("field name %q must be a lower_snake_case identifier", field.Name))
+		}
 		if field.Default != nil {
 			report(CodeInvalidModifier, fieldPath, field.Default.Range, "default values are not allowed on analytics event fields")
 		}
-		checkAnalyticsFieldType(file, types, fullType(field), fieldPath, forRender, diags)
-	}
-}
-
-func checkAnalyticsFieldType(file *File, types map[string]*Node, typ *Node, path string, forRender bool, diags *[]Diagnostic) {
-	if typ == nil {
-		return
-	}
-	report := func(code, diagPath string, at Range, message string) {
-		*diags = append(*diags, Diagnostic{
-			Code:     code,
-			Severity: "error",
-			File:     file.Path,
-			Path:     diagPath,
-			Range:    at,
-			Message:  message,
-		})
-	}
-	if typ.Kind == NodeTypeNullable {
-		checkAnalyticsFieldType(file, types, child(typ, 0), path, forRender, diags)
-		return
-	}
-	switch typ.Kind {
-	case NodeTypeRecord:
-		checkAnalyticsRecordFields(file, types, typ, path+".fields", forRender, diags)
-	case NodeTypeList:
-		elem := child(typ, 0)
-		if elem == nil {
-			return
-		}
-		checkAnalyticsFieldType(file, types, elem, path+".items", forRender, diags)
-	case NodeTypeRef:
-		if builtinTypes[typ.Name] || isKeywordType(typ.Name) {
-			return
-		}
-		resolved, status := resolveRecordTypeStatus(typ, types)
-		switch status {
-		case recordResolved:
-			checkAnalyticsRecordFields(file, types, resolved, path+".fields", forRender, diags)
-		case recordUnknownType:
-			if forRender {
-				report(CodeUnknownType, path, typ.Range, "unknown type")
-			}
-		case recordCyclicType:
-			if forRender {
-				report(CodeCyclicType, path, typ.Range, "a named type cannot refer to itself")
-			}
-		}
+		checkTypedFieldType(
+			file,
+			types,
+			fullType(field),
+			fieldPath,
+			"analytics event",
+			analyticsScalarTypes,
+			func(nested *Node, nestedPath string) {
+				checkAnalyticsRecordFields(file, types, nested, nestedPath, forRender, diags)
+			},
+			forRender,
+			diags,
+		)
 	}
 }
 
