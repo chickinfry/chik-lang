@@ -37,6 +37,7 @@ func TestExamplesMatchTheCorpus(t *testing.T) {
 		"api":     "convert/api_scalar_operation/expected/api.chik",
 		"clients": "convert/clients_named_apps/expected/clients.chik",
 		"auth":    "convert/auth_policy/expected/auth.chik",
+		"streams": "convert/streams_basic/expected/streams.chik",
 	}
 	for role, relative := range cases {
 		t.Run(role, func(t *testing.T) {
@@ -57,9 +58,9 @@ func TestExamplesMatchTheCorpus(t *testing.T) {
 }
 
 // Every role file has an example, and no example names a role the project
-// does not have. The roles decision fixed five files and retired extensions.
-func TestExamplesCoverTheFiveRoleFiles(t *testing.T) {
-	want := []string{"api", "auth", "clients", "project", "schema"}
+// does not have.
+func TestExamplesCoverTheSixRoleFiles(t *testing.T) {
+	want := []string{"api", "auth", "clients", "project", "schema", "streams"}
 	got := make([]string, 0, len(Examples()))
 	for _, example := range Examples() {
 		got = append(got, example.Role)

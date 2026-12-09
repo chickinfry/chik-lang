@@ -1,0 +1,11 @@
+streams {
+  orders {
+    retention_days: 30
+    fields: { order_id: id }
+  }
+  orders_v2 {
+    table: "orders"
+    retention_days: 30
+    fields: { order_id: id }
+  }
+}

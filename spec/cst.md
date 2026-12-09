@@ -37,8 +37,10 @@ owns, including punctuation.
 | `ApiBlock` | decls | |
 | `ClientsBlock` | decls | |
 | `AuthBlock` | decls | |
+| `StreamsBlock` | streams | |
+| `Stream` | entries | Named stream inside `streams`. |
 | `ExtensionsBlock` | decls | |
-| `TypesBlock` | type decls | Later release; parsed but rejected by beta. |
+| `TypesBlock` | type decls | Named record types in `api.chik` and `streams.chik`. |
 | `ServicesBlock` | services | |
 | `RoutesBlock` | routes | Later release. |
 | `Service` | operations | |

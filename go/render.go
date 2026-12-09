@@ -2,6 +2,7 @@ package chiklang
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -34,6 +35,8 @@ func ToYAML(file *File) ([]byte, error) {
 			err = renderClients(file, &out, block)
 		case NodeAuthBlock:
 			err = renderAuth(file, &out, block)
+		case NodeStreamsBlock:
+			err = renderStreams(file, &out, block, types)
 		default:
 			return nil, fmt.Errorf("%s: no YAML form", block.Kind)
 		}
@@ -627,7 +630,12 @@ func listYAML(file *File, node *Node, types map[string]*Node) (string, error) {
 
 func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string) (string, error) {
 	parts := make([]string, 0, len(record.Children))
+	seen := map[string]bool{}
 	for _, field := range record.Children {
+		if seen[field.Name] {
+			return "", entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
+		}
+		seen[field.Name] = true
 		value, err := fieldYAML(file, field, types)
 		if err != nil {
 			return "", err
@@ -676,6 +684,70 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 			continue
 		}
 		return unknownEntry(file, entry)
+	}
+	return nil
+}
+
+// resolveRecordType follows named type references (including aliases) until it
+// reaches a record node, stopping on a cycle or an unknown/non-record type.
+func resolveRecordType(node *Node, types map[string]*Node) *Node {
+	visited := map[string]bool{}
+	for node != nil && node.Kind == NodeTypeRef {
+		if visited[node.Name] {
+			return nil
+		}
+		visited[node.Name] = true
+		declared := types[node.Name]
+		if declared == nil {
+			return nil
+		}
+		node = fullType(declared)
+	}
+	if node == nil || node.Kind != NodeTypeRecord {
+		return nil
+	}
+	return node
+}
+
+func renderStreams(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
+	if diags := checkStreams(file, types, true); len(diags) != 0 {
+		return &Error{Diagnostics: diags}
+	}
+	if len(block.Children) == 0 {
+		out.WriteString("streams: {}\n")
+		return nil
+	}
+	out.WriteString("streams:\n")
+	for _, stream := range block.Children {
+		fmt.Fprintf(out, "  %q:\n", stream.Name)
+		for _, entry := range stream.Children {
+			switch entry.Name {
+			case "table":
+				value := child(entry, 0)
+				fmt.Fprintf(out, "    table: %q\n", value.Tokens[0].Text)
+			case "partition_by":
+				list := child(entry, 0)
+				items := make([]string, 0, len(list.Children))
+				for _, item := range list.Children {
+					items = append(items, fmt.Sprintf("%q", item.Tokens[0].Text))
+				}
+				fmt.Fprintf(out, "    partition_by: [%s]\n", strings.Join(items, ", "))
+			case "retention_days":
+				value := child(entry, 0)
+				days, _ := strconv.Atoi(value.Tokens[0].Text)
+				fmt.Fprintf(out, "    retention_days: %d\n", days)
+			case "fields":
+				record := resolveRecordType(fullType(entry), types)
+				out.WriteString("    fields:\n")
+				for _, field := range record.Children {
+					value, err := fieldYAML(file, field, types)
+					if err != nil {
+						return err
+					}
+					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
+				}
+			}
+		}
 	}
 	return nil
 }

@@ -1,0 +1,12 @@
+streams {
+  orders {
+    table: "order_events"
+    partition_by: ["organization_id", "event_date"]
+    retention_days: 90
+    fields: {
+      order_id: id,
+      sku: string,
+      note: string? optional,
+    }
+  }
+}

@@ -81,7 +81,7 @@ func newSemanticDocument(doc *document) *semanticDocument {
 				parsed.declare(node, at, token)
 			}
 		} else if node.Kind == chiklang.NodeTypeRef &&
-			(strings.HasPrefix(node.Path, "types.") || strings.HasPrefix(node.Path, "services.")) {
+			(strings.HasPrefix(node.Path, "types.") || strings.HasPrefix(node.Path, "services.") || strings.HasPrefix(node.Path, "streams.")) {
 			parsed.uses[node.Range.Start] = semanticName{kind: chiklang.NodeTypeRef, name: node.Name}
 		}
 		if node.Kind == chiklang.NodeEntry && strings.HasPrefix(node.Path, "database.tables.") {

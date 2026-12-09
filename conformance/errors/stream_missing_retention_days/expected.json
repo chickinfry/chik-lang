@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0103",
+      "severity": "error",
+      "path": "streams.orders.retention_days",
+      "range": {
+        "start": {"line": 2, "column": 3},
+        "end": {"line": 2, "column": 9}
+      }
+    }
+  ]
+}

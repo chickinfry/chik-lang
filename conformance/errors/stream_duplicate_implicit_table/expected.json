@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0202",
+      "severity": "error",
+      "path": "streams.orders_v2.table",
+      "range": {
+        "start": {"line": 7, "column": 5},
+        "end": {"line": 7, "column": 20}
+      }
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Checks that the block keywords agree in every place they are written down.
 //
-// The same four names appear in four files: the grammar's block_role, the
+// The block role keywords appear in four files: the grammar, the
 // tree-sitter highlight queries, the TextMate grammar, and the role file table
 // in spec/grammar.md. They drifted once already: the roles decision retired
 // extensions.chik, and the keyword stayed in three of them until a reviewer
@@ -19,11 +19,39 @@ function read(path) {
   return readFileSync(join(root, path), "utf8");
 }
 
+const apiBlockRules = new Set(["types_block", "services_block", "routes_block"]);
+
+function unwrapPrecedence(rule) {
+  let current = rule;
+  while (current && typeof current.type === "string" && current.type.startsWith("PREC")) {
+    current = current.content;
+  }
+  return current;
+}
+
 function grammarKeywords() {
   const grammar = JSON.parse(read("tree-sitter-chik/src/grammar.json"));
   const rule = grammar.rules.block_role;
   if (!rule || rule.type !== "CHOICE") throw new Error("block_role is not a choice in src/grammar.json");
-  return rule.members.map((member) => member.value);
+  const roles = rule.members.map((member) => member.value);
+  const blockRule = unwrapPrecedence(grammar.rules._block);
+  if (!blockRule || blockRule.type !== "CHOICE") {
+    throw new Error("_block is not a choice in src/grammar.json");
+  }
+  for (const member of blockRule.members) {
+    if (member.type !== "SYMBOL" || member.name === "config_block" || apiBlockRules.has(member.name)) continue;
+    const target = unwrapPrecedence(grammar.rules[member.name]);
+    if (target && target.type === "STRING") {
+      roles.push(target.value);
+      continue;
+    }
+    const lead = target && target.type === "SEQ" ? unwrapPrecedence(target.members[0]) : null;
+    if (!lead || lead.type !== "STRING") {
+      throw new Error(`_block member ${member.name} has no leading string keyword in src/grammar.json`);
+    }
+    roles.push(lead.value);
+  }
+  return roles;
 }
 
 function queryKeywords() {

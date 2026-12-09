@@ -26,8 +26,11 @@ type refusal struct {
 // result.
 func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 	var context apiMapping
-	if role == "api" {
+	switch role {
+	case "api":
 		context = apiDocument
+	case "streams":
+		context = streamsDocument
 	}
 	c := convertCheck{source: source, role: role}
 	if role == "project" {
@@ -86,11 +89,32 @@ const (
 	apiInputField
 	apiOutputNames
 	apiOutputField
+	streamsDocument
+	streamsNames
+	streamsEntry
+	streamsFieldNames
+	streamsField
 )
 
 // child identifies maps of customer names separately from their declarations.
 func (context apiMapping) child(name string) apiMapping {
 	switch context {
+	case streamsDocument:
+		if name == "streams" {
+			return streamsNames
+		}
+	case streamsNames:
+		return streamsEntry
+	case streamsEntry:
+		if name == "fields" {
+			return streamsFieldNames
+		}
+	case streamsFieldNames:
+		return streamsField
+	case streamsField:
+		if name == "fields" || name == "items" {
+			return streamsFieldNames
+		}
 	case apiDocument:
 		if name == "services" {
 			return apiServiceNames
@@ -225,7 +249,7 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	}
 	switch node.Kind {
 	case yaml.MappingNode:
-		declaration := context == apiOperation || context == apiInputField || context == apiOutputField
+		declaration := context == apiOperation || context == apiInputField || context == apiOutputField || context == streamsField
 		if context == apiOperation {
 			c.checkInternalOperation(node, path)
 		}
@@ -237,10 +261,36 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 			if path == "" {
 				child = entry.name
 			}
+			if context == streamsDocument && entry.name != "streams" {
+				c.refuseKey(child, fmt.Sprintf("unknown top-level key %q in streams file", entry.name), entry.key)
+				continue
+			}
+			if context == streamsEntry {
+				switch entry.name {
+				case "table", "partition_by", "retention_days", "fields":
+				default:
+					c.refuseKey(child, fmt.Sprintf("unknown stream key %q", entry.name), entry.key)
+					continue
+				}
+			}
+			if context == streamsField {
+				switch entry.name {
+				case "type", "optional", "nullable", "fields", "items":
+				case "one_of":
+					c.refuseKey(child, "one_of is not allowed on stream fields", entry.key)
+					continue
+				case "default":
+					c.refuseKey(child, "default is not allowed on stream fields", entry.key)
+					continue
+				default:
+					c.refuseKey(child, fmt.Sprintf("unknown stream field key %q", entry.name), entry.key)
+					continue
+				}
+			}
 			if context == apiOperation && entry.name == "price" {
 				c.refuse(child, operationPriceUnavailableMessage)
 			}
-			if declaration {
+			if declaration && context != streamsField {
 				c.checkKey(entry.name, child, entry.node, node, context)
 			}
 			c.walk(entry.node, child, context.child(entry.name))

@@ -73,7 +73,7 @@ func insertionPoint(file *File, path string) (unit, bool) {
 			return block, true
 		}
 	}
-	if ref.kind != NodeService && ref.kind != NodeServicesBlock {
+	if ref.kind != NodeService && ref.kind != NodeServicesBlock && ref.kind != NodeStreamsBlock {
 		return unit{}, false
 	}
 	return ref, true
@@ -333,6 +333,13 @@ func declarationPaths(file *File) map[string]unit {
 			}
 		case NodeSchemaBlock:
 			nested(add, "database", block.Children)
+		case NodeStreamsBlock:
+			add("streams", block)
+			for _, stream := range block.Children {
+				if stream.Kind == NodeStream && stream.Name != "" {
+					add("streams."+stream.Name, stream)
+				}
+			}
 		}
 	}
 	return index

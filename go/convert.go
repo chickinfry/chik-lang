@@ -76,6 +76,8 @@ func convertRole(role string, mapping *yaml.Node) (string, []Diagnostic) {
 		return convertAuth(mapping)
 	case "clients":
 		return convertClients(mapping)
+	case "streams":
+		return convertStreams(mapping)
 	}
 	return "", []Diagnostic{{
 		Code: CodeConvertUnsupported, Severity: "error",
@@ -596,6 +598,85 @@ func convertAPI(mapping *yaml.Node) (string, []Diagnostic) {
 				convertResult(opFields["output"]), trailingComment(operation))
 		}
 		out.WriteString("    }\n  }\n")
+	}
+	out.WriteString("}\n")
+	return out.String(), nil
+}
+
+func convertStreams(mapping *yaml.Node) (string, []Diagnostic) {
+	seenTop := map[string]bool{}
+	for _, entry := range pairs(mapping) {
+		if entry.name != "streams" {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: entry.name, Message: fmt.Sprintf("unknown top-level key %q in streams file", entry.name)}}
+		}
+		if seenTop[entry.name] {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: entry.name, Message: "streams is declared twice"}}
+		}
+		seenTop[entry.name] = true
+	}
+	streams := fields(mapping)["streams"]
+	if streams == nil || streams.Kind != yaml.MappingNode {
+		return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Message: "streams is missing"}}
+	}
+	var out strings.Builder
+	out.WriteString(commentFor(mapping, "streams", ""))
+	out.WriteString("streams {\n")
+	seenStreams := map[string]bool{}
+	for _, streamEntry := range pairs(streams) {
+		if seenStreams[streamEntry.name] {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name, Message: "stream is declared twice"}}
+		}
+		seenStreams[streamEntry.name] = true
+		if streamEntry.node == nil || streamEntry.node.Kind != yaml.MappingNode {
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name, Message: "stream must be a mapping"}}
+		}
+		out.WriteString(commentLines(streamEntry.key, "  "))
+		fmt.Fprintf(&out, "  %s {\n", streamEntry.name)
+		seenKeys := map[string]bool{}
+		for _, entry := range pairs(streamEntry.node) {
+			if seenKeys[entry.name] {
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + "." + entry.name, Message: entry.name + " is declared twice"}}
+			}
+			seenKeys[entry.name] = true
+			out.WriteString(commentLines(entry.key, "    "))
+			switch entry.name {
+			case "table":
+				value, ok := scalar(entry.node)
+				if !ok || entry.node.Tag != "!!str" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + ".table", Message: "table must be a string"}}
+				}
+				fmt.Fprintf(&out, "    table: %q\n", value)
+			case "partition_by":
+				if entry.node == nil || entry.node.Kind != yaml.SequenceNode || len(entry.node.Content) == 0 {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + ".partition_by", Message: "partition_by must be a non-empty list of strings"}}
+				}
+				for _, item := range entry.node.Content {
+					if item == nil || item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+						return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + ".partition_by", Message: "partition_by entries must be strings"}}
+					}
+				}
+				fmt.Fprintf(&out, "    partition_by: %s\n", quoteList(entry.node))
+			case "retention_days":
+				value, ok := literal(entry.node)
+				if !ok || entry.node.Tag != "!!int" {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + ".retention_days", Message: "retention_days must be an integer"}}
+				}
+				fmt.Fprintf(&out, "    retention_days: %s\n", value)
+			case "fields":
+				if entry.node == nil || entry.node.Kind != yaml.MappingNode || len(entry.node.Content) == 0 {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + ".fields", Message: "fields must be a non-empty mapping"}}
+				}
+				out.WriteString("    fields: {\n")
+				for _, field := range pairs(entry.node) {
+					out.WriteString(commentLines(field.key, "      "))
+					fmt.Fprintf(&out, "      %s: %s,\n", field.name, convertFieldType(field.node)+optionalSuffix(field.node))
+				}
+				out.WriteString("    }\n")
+			default:
+				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "streams." + streamEntry.name + "." + entry.name, Message: fmt.Sprintf("unknown stream key %q", entry.name)}}
+			}
+		}
+		out.WriteString("  }\n")
 	}
 	out.WriteString("}\n")
 	return out.String(), nil

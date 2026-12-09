@@ -6,7 +6,7 @@ draft and a later decision disagree, the decision wins and this page records it.
 
 ## Files
 
-A project declares up to five role files under `chik/`:
+A project declares up to six role files under `chik/`:
 
 | File | Declares |
 | --- | --- |
@@ -15,6 +15,7 @@ A project declares up to five role files under `chik/`:
 | `auth.chik` | Authentication policy. |
 | `project.chik` | Project name, generation targets, storage, named KV stores, named AI connections, vault, realtime, and the control-plane key. |
 | `clients.chik` | Named client applications. |
+| `streams.chik` | Event streams and their target tables. |
 
 Every file is UTF-8. A file may use either line ending, and a formatter
 normalizes to LF.
@@ -188,8 +189,8 @@ authentication. In a project without authentication, `public` is an error.
 `public` is a word, not a reserved keyword. An operation may be named
 `public`, as one may be named `internal`.
 
-Names: type names are `UpperCamelCase`. Service, operation, field, route, and
-union tag names are `lower_snake_case`.
+Names: type names are `UpperCamelCase`. Service, operation, field, route,
+stream, and union tag names are `lower_snake_case`.
 
 ### Input groups
 
@@ -257,6 +258,59 @@ session.
 
 Allowed methods are `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, and
 `OPTIONS`.
+
+## Streams
+
+```ebnf
+streams_file  = [types], streams ;
+streams       = "streams", "{", {stream}, "}" ;
+stream        = name, "{", {stream_entry, [semi]}, "}" ;
+stream_entry  = "fields", ":", (record | TypeName)
+              | "table", ":", string
+              | "partition_by", ":", "[", string, {",", string}, [","], "]"
+              | "retention_days", ":", number ;
+```
+
+```text
+streams {
+  orders {
+    table: "order_events"
+    partition_by: ["organization_id", "event_date"]
+    retention_days: 90
+    fields: {
+      order_id: id,
+      sku: string,
+      note: string? optional,
+      customer: {
+        email: string,
+        tier: string? optional,
+      }
+    }
+  }
+}
+```
+
+`streams` declares named event streams in `chik/streams.chik`. Each stream
+block specifies `retention_days` (an integer from `1` to `3650`), `fields`
+(a non-empty inline `record` or a `TypeName` resolving to a non-empty record),
+and optional `table` and `partition_by` settings.
+
+- Stream names must be unique `lower_snake_case` identifiers of at most 32
+  characters and cannot be `constructor` or `prototype`.
+- `table` defaults to the stream name, must be a `lower_snake_case` identifier
+  of at most 63 characters (not `constructor` or `prototype`), and must be
+  unique across all streams in the file (including implicit defaults).
+- `partition_by` defaults to `["organization_id", "event_date"]`, and when
+  written must be exactly `["organization_id", "event_date"]`.
+- Stream fields allow `id`, `string`, `timestamp`, nested records `{ ... }`,
+  and object lists `{ ... }[]`, with `?` (nullable) and `optional`. Default
+  values (`= ...`) and `one_of` groups are not allowed on stream fields.
+- Top-level field names cannot use the reserved host envelope columns
+  `event_id`, `timestamp`, `event_date`, `organization_id`, `project_id`,
+  `environment_id`, or `release_id`, and no field may be named `constructor` or
+  `prototype`.
+- A `types` block may appear in the same file to define named records
+  referenced by `fields`.
 
 ## Overlap
 

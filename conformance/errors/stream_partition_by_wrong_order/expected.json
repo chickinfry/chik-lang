@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0601",
+      "severity": "error",
+      "path": "streams.orders.partition_by",
+      "range": {
+        "start": {"line": 3, "column": 5},
+        "end": {"line": 3, "column": 52}
+      }
+    }
+  ]
+}
