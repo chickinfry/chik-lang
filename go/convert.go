@@ -128,7 +128,19 @@ func literal(node *yaml.Node) (string, bool) {
 		return "", false
 	}
 	switch node.Tag {
-	case "!!bool", "!!int", "!!float":
+	case "!!int":
+		// A whole number is written in base ten, because its YAML spelling can
+		// be hexadecimal, octal, or signed and the .chik lexer reads none of those.
+		var signed int64
+		if err := node.Decode(&signed); err == nil {
+			return strconv.FormatInt(signed, 10), true
+		}
+		var unsigned uint64
+		if err := node.Decode(&unsigned); err == nil {
+			return strconv.FormatUint(unsigned, 10), true
+		}
+		return value, true
+	case "!!bool", "!!float":
 		return value, true
 	}
 	return fmt.Sprintf("%q", value), true
@@ -359,7 +371,8 @@ func writeTableKey(out *strings.Builder, entry pair, indent string) {
 		return
 	}
 	fmt.Fprintf(out, "%s%s {\n", indent, entry.name)
-	writeRecordEntries(out, entry.node, indent+"  ")
+	// A block separates its entries by line, so they take no comma.
+	writeRecordEntries(out, entry.node, indent+"  ", "")
 	fmt.Fprintf(out, "%s}\n", indent)
 }
 
@@ -384,16 +397,16 @@ func spansLines(node *yaml.Node) bool {
 	return false
 }
 
-// writeRecordEntries writes the entries of a record that spans lines, each on
-// its own line with the trailing comma such a record keeps.
-func writeRecordEntries(out *strings.Builder, node *yaml.Node, indent string) {
+// writeRecordEntries writes the entries of a block or of a record that spans
+// lines, each on its own line. A record passes the trailing comma it keeps.
+func writeRecordEntries(out *strings.Builder, node *yaml.Node, indent, comma string) {
 	for _, entry := range pairs(node) {
 		value := nestedValue(entry.node, indent)
 		if value == "" {
 			continue
 		}
 		out.WriteString(commentLines(entry.key, indent))
-		fmt.Fprintf(out, "%s%s: %s,\n", indent, entry.name, value)
+		fmt.Fprintf(out, "%s%s: %s%s\n", indent, entry.name, value, comma)
 	}
 }
 
@@ -408,13 +421,14 @@ func nestedValue(node *yaml.Node, indent string) string {
 	if node.Kind == yaml.SequenceNode {
 		out.WriteString("[\n")
 		for _, item := range node.Content {
-			fmt.Fprintf(&out, "%s  %s,\n", indent, nestedValue(item, indent+"  "))
+			out.WriteString(commentLines(item, indent+"  "))
+			fmt.Fprintf(&out, "%s  %s,%s\n", indent, nestedValue(item, indent+"  "), trailingComment(item))
 		}
 		out.WriteString(indent + "]")
 		return out.String()
 	}
 	out.WriteString("{\n")
-	writeRecordEntries(&out, node, indent+"  ")
+	writeRecordEntries(&out, node, indent+"  ", ",")
 	out.WriteString(indent + "}")
 	return out.String()
 }
@@ -440,15 +454,6 @@ func inlineValue(node *yaml.Node) string {
 		return quoteList(node)
 	case yaml.MappingNode:
 		return "{ " + inlineMapping(node) + " }"
-	case yaml.ScalarNode:
-		if node.Tag == "!!int" {
-			// A whole number is written in base ten, because its YAML spelling
-			// can be hexadecimal or padded and the .chik lexer reads neither.
-			var integer int64
-			if err := node.Decode(&integer); err == nil {
-				return strconv.FormatInt(integer, 10)
-			}
-		}
 	}
 	value, _ := literal(node)
 	return value

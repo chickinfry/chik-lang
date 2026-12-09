@@ -117,3 +117,40 @@ func TestSchemaNestedChecksSurviveRendering(t *testing.T) {
           then: {all: [{column: closed_at, is_null: true}]}
 `))
 }
+
+// TestConvertRefusesNullListItems covers a list that would otherwise convert
+// without the item, because .chik writes nothing for it.
+func TestConvertRefusesNullListItems(t *testing.T) {
+	table := "database:\n  profile: postgresql\n  tables:\n    t:\n      columns:\n        a: {type: string}\n"
+	for role, source := range map[string]string{
+		"schema":  table + "      checks:\n        c: {column: a, in: [x, null]}\n",
+		"project": "project:\n  name: p\n  secrets: [API_KEY, null]\n",
+	} {
+		chik, diagnostics := Convert(role, []byte(source))
+		if len(diagnostics) == 0 || diagnostics[0].Code != CodeConvertUnsupported || chik != "" {
+			t.Errorf("%s: converted = %q, %+v", role, chik, diagnostics)
+		}
+	}
+}
+
+// TestConvertWritesWholeNumbersInBaseTen covers the scalar paths that do not
+// go through a list or a record.
+func TestConvertWritesWholeNumbersInBaseTen(t *testing.T) {
+	column := "database:\n  profile: postgresql\n  tables:\n    t:\n      columns:\n        n: {type: integer, default: {kind: integer, literal: %s}}\n"
+	for spelling, want := range map[string]string{"0x10": "16", "+5": "5", "010": "8", "0x8000000000000000": "9223372036854775808"} {
+		chik, diagnostics := Convert("schema", []byte(strings.Replace(column, "%s", spelling, 1)))
+		if len(diagnostics) != 0 || !strings.Contains(chik, "literal: "+want+" ") {
+			t.Errorf("%s: converted = %q, %+v", spelling, chik, diagnostics)
+		}
+	}
+}
+
+// TestConvertKeepsPredicateComments covers a comment written above one
+// predicate of a list.
+func TestConvertKeepsPredicateComments(t *testing.T) {
+	source := "database:\n  profile: postgresql\n  tables:\n    t:\n      columns:\n        a: {type: string}\n      checks:\n        c:\n          all:\n            # stays null\n            - {column: a, is_null: true}\n            - {column: a, non_blank: true} # and not blank\n"
+	chik, diagnostics := Convert("schema", []byte(source))
+	if len(diagnostics) != 0 || !strings.Contains(chik, "// stays null\n") || !strings.Contains(chik, "}, // and not blank") {
+		t.Fatalf("converted = %q, %+v", chik, diagnostics)
+	}
+}

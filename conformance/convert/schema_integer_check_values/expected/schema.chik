@@ -14,7 +14,7 @@ database {
           all: [
             { column: "quantity", gte: { value: 0 } },
             { column: "quantity", lt: { value: 1000000 } },
-          ],
+          ]
         }
         label_values { column: "label", in: ["0", "true", "null"] }
       }

@@ -28,7 +28,7 @@ func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 	if role == "api" {
 		context = apiDocument
 	}
-	c := convertCheck{source: source}
+	c := convertCheck{source: source, role: role}
 	if role == "project" {
 		c.checkProjectKV(node)
 		c.checkProjectAI(node)
@@ -69,6 +69,7 @@ type convertCheck struct {
 	refusals []refusal
 	source   []byte
 	lines    []string
+	role     string
 }
 
 type apiMapping int
@@ -230,6 +231,11 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 	case yaml.SequenceNode:
 		for index, item := range node.Content {
+			// A list of the other roles has no place to write null, so the item
+			// would disappear from the converted list.
+			if c.role != "api" && item.Tag == "!!null" {
+				c.refuse(fmt.Sprintf("%s[%d]", path, index), "a null list item has no .chik form")
+			}
 			c.walk(item, fmt.Sprintf("%s[%d]", path, index), otherMapping)
 		}
 	case yaml.AliasNode:
