@@ -19,6 +19,8 @@ func TestConvertRefusesLossyOperationClauses(t *testing.T) {
 	cases := map[string]string{
 		"default on an output field":   "      o:\n        output:\n          a: {type: string, optional: true, default: x}",
 		"optional on an output field":  "      o:\n        output:\n          a: {type: string, optional: true}",
+		"optional false on an output":  "      o:\n        output:\n          a: {type: string, optional: false}",
+		"optional text on an output":   "      o:\n        output:\n          a: {type: string, optional: \"false\"}",
 		"public on an input field":     input("a: {type: string, public: true}"),
 		"public on an output field":    "      o:\n        output:\n          a: {type: string, public: false}",
 		"public twice":                 "      o:\n        public: true\n        public: false",
