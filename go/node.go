@@ -13,6 +13,8 @@ const (
 	NodeAPIBlock        NodeKind = "APIBlock"
 	NodeClientsBlock    NodeKind = "ClientsBlock"
 	NodeAuthBlock       NodeKind = "AuthBlock"
+	NodeStreamsBlock    NodeKind = "StreamsBlock"
+	NodeStream          NodeKind = "Stream"
 	NodeExtensionsBlock NodeKind = "ExtensionsBlock"
 	NodeTypesBlock      NodeKind = "TypesBlock"
 	NodeServicesBlock   NodeKind = "ServicesBlock"

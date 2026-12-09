@@ -72,7 +72,7 @@ func navigable(kind chiklang.NodeKind) bool {
 	switch kind {
 	case chiklang.NodeTypeRef, chiklang.NodeService, chiklang.NodeOperation,
 		chiklang.NodeParam, chiklang.NodeField, chiklang.NodeEntry, chiklang.NodeTable,
-		chiklang.NodeColumn:
+		chiklang.NodeColumn, chiklang.NodeStream:
 		return true
 	}
 	return false
@@ -143,6 +143,7 @@ func builtinItems() []CompletionItem {
 		{"database", "block"},
 		{"auth", "block"},
 		{"clients", "block"},
+		{"streams", "block"},
 	}
 	items := make([]CompletionItem, 0, len(words))
 	for _, word := range words {

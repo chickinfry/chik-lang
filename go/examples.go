@@ -27,9 +27,12 @@ var clientsExample string
 //go:embed examples/auth.chik
 var authExample string
 
+//go:embed examples/streams.chik
+var streamsExample string
+
 // Example is one role file's declaration example.
 type Example struct {
-	// Role is the declaration role: project, schema, api, clients, or auth.
+	// Role is the declaration role: project, schema, api, clients, auth, or streams.
 	Role string
 	// Path is where the file lives in a project.
 	Path string
@@ -43,6 +46,7 @@ var examples = []Example{
 	{Role: "api", Path: "chik/api.chik", Source: apiExample},
 	{Role: "clients", Path: "chik/clients.chik", Source: clientsExample},
 	{Role: "auth", Path: "chik/auth.chik", Source: authExample},
+	{Role: "streams", Path: "chik/streams.chik", Source: streamsExample},
 }
 
 // Examples returns the declaration examples in role order, each copied from a

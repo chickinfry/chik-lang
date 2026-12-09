@@ -19,6 +19,7 @@ module.exports = grammar({
       $.types_block,
       $.services_block,
       $.routes_block,
+      $.streams_block,
       $.config_block,
     ),
 
@@ -215,6 +216,32 @@ module.exports = grammar({
       field("path", $.string),
       optional(";"),
     ),
+
+    streams_block: $ => seq(
+      "streams",
+      "{",
+      repeat($.stream),
+      "}",
+    ),
+
+    stream: $ => seq(
+      field("name", $.identifier),
+      "{",
+      repeat($._stream_item),
+      "}",
+    ),
+
+    _stream_item: $ => choice(
+      $.stream_fields,
+      $.config_entry,
+    ),
+
+    stream_fields: $ => prec(1, seq(
+      "fields",
+      ":",
+      field("type", choice($.record, $.identifier)),
+      optional($._separator),
+    )),
 
     // project.chik, schema.chik, auth.chik and clients.chik share one shape:
     // named sections holding key/value entries. Which keys each role allows

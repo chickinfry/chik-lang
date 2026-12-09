@@ -203,6 +203,32 @@ clients {
 }
 ```
 
+## streams.chik
+
+```text
+streams {
+  orders {
+    table: "order_events"
+    partition_by: ["organization_id", "event_date"]
+    retention_days: 90
+    fields: {
+      order_id: id,
+      sku: string,
+      note: string? optional,
+    }
+  }
+}
+```
+
+Each named stream declares `retention_days` (`1` to `3650`), `fields`
+(`id`, `string`, `timestamp`, nested records, and object lists with `?` and
+`optional`, without `= default` or `one_of`), and optional `table` (unique
+across all streams, defaulting to the stream name) and `partition_by` (fixed to
+`["organization_id", "event_date"]`). Top-level fields cannot use the reserved
+host envelope names (`event_id`, `timestamp`, `event_date`, `organization_id`,
+`project_id`, `environment_id`, `release_id`). Named record types declared in a
+`types` block in the same file may be referenced inside `fields`.
+
 ## auth.chik
 
 ```text

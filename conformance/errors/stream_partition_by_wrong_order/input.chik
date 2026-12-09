@@ -1,0 +1,7 @@
+streams {
+  orders {
+    partition_by: ["event_date", "organization_id"]
+    retention_days: 30
+    fields: { order_id: id }
+  }
+}

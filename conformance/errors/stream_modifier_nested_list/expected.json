@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0601",
+      "severity": "error",
+      "path": "streams.orders.fields.grid",
+      "range": {
+        "start": {"line": 4, "column": 21},
+        "end": {"line": 4, "column": 38}
+      }
+    }
+  ]
+}

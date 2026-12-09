@@ -28,6 +28,7 @@
   "database"
   "auth"
   "clients"
+  "streams"
   "map"
   "Page"
 ] @keyword
@@ -44,6 +45,8 @@
 (type_declaration name: (identifier) @type)
 (variant name: (identifier) @constant)
 (service name: (identifier) @type)
+(stream name: (identifier) @type)
+(stream_fields "fields" @property)
 
 (operation name: (identifier) @function)
 (route name: (identifier) @function)

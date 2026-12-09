@@ -778,7 +778,76 @@
           "named": true
         },
         {
+          "type": "streams_block",
+          "named": true
+        },
+        {
           "type": "types_block",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "stream",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "config_entry",
+          "named": true
+        },
+        {
+          "type": "stream_fields",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "stream_fields",
+    "named": true,
+    "fields": {
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "record",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "streams_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "stream",
           "named": true
         }
       ]
@@ -1043,6 +1112,10 @@
     "named": false
   },
   {
+    "type": "fields",
+    "named": false
+  },
+  {
     "type": "id",
     "named": false
   },
@@ -1105,6 +1178,10 @@
   },
   {
     "type": "services",
+    "named": false
+  },
+  {
+    "type": "streams",
     "named": false
   },
   {
