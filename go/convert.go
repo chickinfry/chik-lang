@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
@@ -127,7 +128,19 @@ func literal(node *yaml.Node) (string, bool) {
 		return "", false
 	}
 	switch node.Tag {
-	case "!!bool", "!!int", "!!float":
+	case "!!int":
+		// A whole number is written in base ten, because its YAML spelling can
+		// be hexadecimal, octal, or signed and the .chik lexer reads none of those.
+		var signed int64
+		if err := node.Decode(&signed); err == nil {
+			return strconv.FormatInt(signed, 10), true
+		}
+		var unsigned uint64
+		if err := node.Decode(&unsigned); err == nil {
+			return strconv.FormatUint(unsigned, 10), true
+		}
+		return value, true
+	case "!!bool", "!!float":
 		return value, true
 	}
 	return fmt.Sprintf("%q", value), true
@@ -249,9 +262,9 @@ func writeProjectEntry(out *strings.Builder, entry pair, parent, indent string) 
 }
 
 func quoteList(node *yaml.Node) string {
-	var values []string
+	values := make([]string, 0, len(node.Content))
 	for _, item := range node.Content {
-		values = append(values, fmt.Sprintf("%q", item.Value))
+		values = append(values, inlineValue(item))
 	}
 	return "[" + strings.Join(values, ", ") + "]"
 }
@@ -300,7 +313,7 @@ func convertSchema(mapping *yaml.Node) (string, []Diagnostic) {
 				fmt.Fprintf(&out, "      %s {\n", group)
 				for _, entry := range pairs(node) {
 					out.WriteString(commentLines(entry.key, "        "))
-					fmt.Fprintf(&out, "        %s { %s }\n", entry.name, inlineMapping(entry.node))
+					writeTableKey(&out, entry, "        ")
 				}
 				out.WriteString("      }\n")
 			}
@@ -344,23 +357,106 @@ func convertColumn(node *yaml.Node) string {
 	return "{ " + strings.Join(parts, ", ") + " }"
 }
 
+// writeTableKey writes one named unique key, foreign key, index, or check as
+// a nested block. A body without a list of records inside stays on one line.
+// Such a list breaks so each predicate under all or any gets its own line,
+// and a record that holds it breaks with it.
+func writeTableKey(out *strings.Builder, entry pair, indent string) {
+	if entry.node.Kind != yaml.MappingNode {
+		fmt.Fprintf(out, "%s%s { %s }\n", indent, entry.name, inlineValue(entry.node))
+		return
+	}
+	if !spansLines(entry.node) {
+		fmt.Fprintf(out, "%s%s { %s }\n", indent, entry.name, inlineMapping(entry.node))
+		return
+	}
+	fmt.Fprintf(out, "%s%s {\n", indent, entry.name)
+	// A block separates its entries by line, so they take no comma.
+	writeRecordEntries(out, entry.node, indent+"  ", "")
+	fmt.Fprintf(out, "%s}\n", indent)
+}
+
+// spansLines reports whether a value holds a list of records at any depth.
+// Only such a list is too nested to read on one line; a list of plain values,
+// such as the operands of in, is not.
+func spansLines(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.SequenceNode:
+		for _, item := range node.Content {
+			if item.Kind == yaml.MappingNode || spansLines(item) {
+				return true
+			}
+		}
+	case yaml.MappingNode:
+		for _, entry := range pairs(node) {
+			if spansLines(entry.node) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// writeRecordEntries writes the entries of a block or of a record that spans
+// lines, each on its own line. A record passes the trailing comma it keeps.
+func writeRecordEntries(out *strings.Builder, node *yaml.Node, indent, comma string) {
+	for _, entry := range pairs(node) {
+		value := nestedValue(entry.node, indent)
+		if value == "" {
+			continue
+		}
+		out.WriteString(commentLines(entry.key, indent))
+		fmt.Fprintf(out, "%s%s: %s%s\n", indent, entry.name, value, comma)
+	}
+}
+
+// nestedValue renders a value inside a record that spans lines. A value that
+// does not hold a list of records stays on one line. A list of records breaks,
+// and so does a record that holds one.
+func nestedValue(node *yaml.Node, indent string) string {
+	if !spansLines(node) {
+		return inlineValue(node)
+	}
+	var out strings.Builder
+	if node.Kind == yaml.SequenceNode {
+		out.WriteString("[\n")
+		for _, item := range node.Content {
+			out.WriteString(commentLines(item, indent+"  "))
+			fmt.Fprintf(&out, "%s  %s,%s\n", indent, nestedValue(item, indent+"  "), trailingComment(item))
+		}
+		out.WriteString(indent + "]")
+		return out.String()
+	}
+	out.WriteString("{\n")
+	writeRecordEntries(&out, node, indent+"  ", ",")
+	out.WriteString(indent + "}")
+	return out.String()
+}
+
 // inlineMapping renders a mapping on one line, which is the form the corpus
 // uses for a key, index, or check body.
 func inlineMapping(node *yaml.Node) string {
 	var parts []string
 	for _, entry := range pairs(node) {
-		switch {
-		case entry.node.Kind == yaml.SequenceNode:
-			parts = append(parts, entry.name+": "+quoteList(entry.node))
-		case entry.node.Kind == yaml.MappingNode:
-			parts = append(parts, entry.name+": { "+inlineMapping(entry.node)+" }")
-		default:
-			if value, ok := literal(entry.node); ok {
-				parts = append(parts, entry.name+": "+value)
-			}
+		if value := inlineValue(entry.node); value != "" {
+			parts = append(parts, entry.name+": "+value)
 		}
 	}
 	return strings.Join(parts, ", ")
+}
+
+// inlineValue renders one YAML node as a .chik value: a scalar as its literal,
+// a sequence as a list, and a mapping as a record. A null renders as nothing,
+// which is how the language writes a value that is absent.
+func inlineValue(node *yaml.Node) string {
+	switch node.Kind {
+	case yaml.SequenceNode:
+		return quoteList(node)
+	case yaml.MappingNode:
+		return "{ " + inlineMapping(node) + " }"
+	}
+	value, _ := literal(node)
+	return value
 }
 
 // convertAuth renders the authentication policy. The nested policy objects are

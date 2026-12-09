@@ -371,7 +371,8 @@ func blockYAML(out *strings.Builder, level int, entry *Node) {
 }
 
 // inlineOf renders an entry's value as one YAML flow mapping, which is the
-// shape the compiler reads for a column, key, index, or check.
+// shape the compiler reads for a column, key, index, or check. A list is
+// rendered item by item, because the predicates under all or any are records.
 func inlineOf(node *Node) string {
 	if node == nil {
 		return "{}"
@@ -383,7 +384,11 @@ func inlineOf(node *Node) string {
 	}
 	switch value.Kind {
 	case NodeTypeList:
-		return listOf(value)
+		items := make([]string, 0, len(value.Children))
+		for _, item := range value.Children {
+			items = append(items, inlineOf(item))
+		}
+		return "[" + strings.Join(items, ", ") + "]"
 	case NodeTypeRecord:
 		var parts []string
 		for _, field := range value.Children {
