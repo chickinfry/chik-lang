@@ -393,7 +393,8 @@ func (c *convertCheck) checkKey(name, path string, value, owner *yaml.Node, cont
 			c.refuse(path, "default requires optional: true")
 		}
 	case "optional":
-		if context == apiOutputField && value.Value != "false" {
+		// The compiler refuses the key whatever its value, so none is dropped.
+		if context == apiOutputField {
 			c.refuse(path, "optional is allowed only on input fields")
 		}
 	case "public":
