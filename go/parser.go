@@ -24,7 +24,7 @@ func Parse(path, source string) *File {
 	p := &parser{src: source, tokens: tokens, trivia: trivia, diags: diags}
 	role := filepath.Base(path)
 	// An optional role may retain comments after its last declaration is gone.
-	allowEmpty := (role == "api.chik" || role == "clients.chik") &&
+	allowEmpty := (role == "api.chik" || role == "clients.chik" || role == "streams.chik") &&
 		len(tokens) == 1 && tokens[0].Kind == EOF && len(diags) == 0
 	root := p.file(allowEmpty)
 	attachTrivia(root, trivia)
@@ -209,6 +209,7 @@ var blockKinds = map[string]NodeKind{
 	"routes":     NodeRoutesBlock,
 	"clients":    NodeClientsBlock,
 	"auth":       NodeAuthBlock,
+	"streams":    NodeStreamsBlock,
 	"extensions": NodeExtensionsBlock,
 }
 
@@ -253,6 +254,10 @@ func (p *parser) block() *Node {
 	case NodeTypesBlock:
 		for p.at().Kind == Ident {
 			node.Children = append(node.Children, p.typeDecl(sourceName(kind)))
+		}
+	case NodeStreamsBlock:
+		for p.at().Kind == Ident {
+			node.Children = append(node.Children, p.typedSection(NodeStream, sourceName(kind)))
 		}
 	case NodeExtensionsBlock:
 		// extensions.chik is retired: the control-plane selection is a
@@ -552,7 +557,7 @@ func (p *parser) fields(path string, input bool) []*Node {
 	for p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
 		start := p.next()
 		p.next()
-		field := &Node{Kind: NodeField, Name: start.Text}
+		field := &Node{Kind: NodeField, Name: start.Text, Path: path + "." + start.Text}
 		field.Children = p.typeExpr(path+"."+start.Text, input)
 		// `optional` after a type means the field may be omitted, which is a
 		// different thing from a nullable value. Only an input field can be
@@ -719,6 +724,8 @@ func sourceName(kind NodeKind) string {
 		return "clients"
 	case NodeAuthBlock:
 		return "auth"
+	case NodeStreamsBlock:
+		return "streams"
 	case NodeExtensionsBlock:
 		return "extensions"
 	}
@@ -788,6 +795,40 @@ func (p *parser) blockEntries(path string) []*Node {
 		continue
 	}
 	return nodes
+}
+
+// typedSection parses a named section `name { key: value ... }` inside a block
+// where a `fields:` entry reuses the operation input type expression grammar.
+func (p *parser) typedSection(kind NodeKind, parentPath string) *Node {
+	start := p.next()
+	path := parentPath + "." + start.Text
+	node := &Node{Kind: kind, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
+	if !p.expect("{", path) {
+		return node
+	}
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+			entryStart := p.next()
+			p.next()
+			entryPath := path + "." + entryStart.Text
+			entry := &Node{Kind: NodeEntry, Name: entryStart.Text, Path: entryPath, NameRange: nodeRange(entryStart, entryStart)}
+			if entryStart.Text == "fields" {
+				entry.Children = p.typeExpr(entryPath, true)
+			} else {
+				entry.Children = p.value(entryPath)
+			}
+			entry.Range = nodeRange(entryStart, p.tokens[p.pos-1])
+			p.endEntry(entryPath)
+			node.Children = append(node.Children, entry)
+			continue
+		}
+		p.fail(CodeExpectedName, path, "expected a setting")
+		p.next()
+	}
+	end := p.at()
+	p.expect("}", path)
+	node.Range = nodeRange(start, end)
+	return node
 }
 
 // outsideBeta reports a construct the language defines but the beta does not

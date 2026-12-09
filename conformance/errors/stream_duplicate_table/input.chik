@@ -1,0 +1,12 @@
+streams {
+  a {
+    table: "shared"
+    retention_days: 30
+    fields: { order_id: id }
+  }
+  b {
+    table: "shared"
+    retention_days: 30
+    fields: { order_id: id }
+  }
+}

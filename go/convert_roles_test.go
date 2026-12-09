@@ -34,6 +34,16 @@ func TestConvertEveryRoleParses(t *testing.T) {
     template: typescript
     api: full
 `,
+		"streams": `streams:
+  orders:
+    table: order_events
+    partition_by: [organization_id, event_date]
+    retention_days: 90
+    fields:
+      order_id: {type: id}
+      note: {type: string, nullable: true, optional: true}
+      customer: {type: object, fields: {email: {type: string}}}
+`,
 	}
 	// Legacy extensions are migrated into project.chik as capabilities.
 	if _, diagnostics := Convert("extensions", []byte("extensions:\n  - id: platform/control-plane\n")); len(diagnostics) == 0 {

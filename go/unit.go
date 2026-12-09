@@ -18,6 +18,8 @@ func RoleForPath(path string) string {
 		return "project"
 	case path == "database", hasPrefix(path, "database."):
 		return "schema"
+	case path == "streams", hasPrefix(path, "streams."):
+		return "streams"
 	}
 	return ""
 }

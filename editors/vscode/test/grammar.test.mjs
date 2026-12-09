@@ -66,6 +66,12 @@ const sample = [
   '  name: "demo";',
   "  browser_session: false;",
   "}",
+  "streams {",
+  "  orders {",
+  "    retention_days: 90",
+  "    fields: { order_id: id }",
+  "  }",
+  "}",
 ].join("\n");
 
 const cases = [
@@ -79,6 +85,7 @@ const cases = [
   ["GET", "constant.language.method.chik"],
   ['"/v1/posts/{id}"', "string.quoted.double.chik"],
   ["project", "keyword.other.role.chik"],
+  ["streams", "keyword.other.role.chik"],
   ["false", "constant.language.boolean.chik"],
   ["public save(", "keyword.control.chik"],
   ["one_of(", "keyword.control.chik"],

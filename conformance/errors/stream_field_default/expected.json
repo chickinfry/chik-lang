@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0303",
+      "severity": "error",
+      "path": "streams.orders.fields.note",
+      "range": {
+        "start": {"line": 4, "column": 39},
+        "end": {"line": 4, "column": 42}
+      }
+    }
+  ]
+}
