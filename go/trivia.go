@@ -56,10 +56,11 @@ func collectLeaves(root *Node) []leaf {
 		for _, token := range node.Tokens {
 			leaves = append(leaves, leaf{start: token.Start, endLine: token.Line, node: node})
 		}
-		walk(node.Default)
 		for _, child := range node.Children {
 			walk(child)
 		}
+		// A default is written after the type, which is among the children.
+		walk(node.Default)
 	}
 	walk(root)
 	return leaves

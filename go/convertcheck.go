@@ -2,6 +2,7 @@ package chiklang
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -80,8 +81,10 @@ const (
 	apiService
 	apiOperationNames
 	apiOperation
-	apiFieldNames
-	apiField
+	apiInputNames
+	apiInputField
+	apiOutputNames
+	apiOutputField
 )
 
 // child identifies maps of customer names separately from their declarations.
@@ -100,14 +103,23 @@ func (context apiMapping) child(name string) apiMapping {
 	case apiOperationNames:
 		return apiOperation
 	case apiOperation:
-		if name == "input" || name == "output" {
-			return apiFieldNames
+		switch name {
+		case "input":
+			return apiInputNames
+		case "output":
+			return apiOutputNames
 		}
-	case apiFieldNames:
-		return apiField
-	case apiField:
+	case apiInputNames:
+		return apiInputField
+	case apiOutputNames:
+		return apiOutputField
+	case apiInputField:
 		if name == "fields" || name == "items" {
-			return apiFieldNames
+			return apiInputNames
+		}
+	case apiOutputField:
+		if name == "fields" || name == "items" {
+			return apiOutputNames
 		}
 	}
 	return otherMapping
@@ -212,8 +224,12 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 	}
 	switch node.Kind {
 	case yaml.MappingNode:
+		declaration := context == apiOperation || context == apiInputField || context == apiOutputField
 		if context == apiOperation {
 			c.checkInternalOperation(node, path)
+		}
+		if declaration {
+			c.checkRepeatedClauses(node, path)
 		}
 		for _, entry := range pairs(node) {
 			child := path + "." + entry.name
@@ -223,7 +239,7 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 			if context == apiOperation && entry.name == "price" {
 				c.refuse(child, operationPriceUnavailableMessage)
 			}
-			if context == apiOperation || context == apiField {
+			if declaration {
 				c.checkKey(entry.name, child, entry.node, node, context)
 			}
 			c.walk(entry.node, child, context.child(entry.name))
@@ -234,6 +250,21 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 		}
 	case yaml.AliasNode:
 		c.refuse(path, "an alias has no .chik form")
+	}
+}
+
+// checkRepeatedClauses refuses a clause written twice. Conversion reads one of
+// the two, so the other would be dropped.
+func (c *convertCheck) checkRepeatedClauses(node *yaml.Node, path string) {
+	seen := map[string]bool{}
+	for _, entry := range pairs(node) {
+		switch entry.name {
+		case "public", "one_of", "default", "optional":
+			if seen[entry.name] {
+				c.refuseKey(path+"."+entry.name, entry.name+" is declared twice", entry.key)
+			}
+			seen[entry.name] = true
+		}
 	}
 }
 
@@ -345,24 +376,30 @@ func (c *convertCheck) checkKey(name, path string, value, owner *yaml.Node, cont
 	case "one_of":
 		// A group on an operation names its input fields. A group inside a
 		// list field names the fields of each item, and that has no form yet.
-		if context == apiField {
+		if context != apiOperation {
 			c.refuse(path, "a one_of group on a list field's items has no .chik form yet; keep this declaration in YAML")
 		} else if !groupMap(value) {
 			c.refuse(path, "one_of must map group names to lists of input field names")
 		}
 	case "default":
-		if context != apiField {
+		if context != apiInputField {
 			c.refuse(path, "default is allowed only on input fields")
 			break
 		}
 		if !staticLiteral(value) {
-			c.refuse(path, "a default must be a string, null, a list, or a record of those")
+			c.refuse(path, "a default must be a string, null, a list, or a record of those with distinct field names")
 		}
 		if optional := fields(owner)["optional"]; optional == nil || optional.Tag != "!!bool" || optional.Value != "true" {
 			c.refuse(path, "default requires optional: true")
 		}
+	case "optional":
+		if context == apiOutputField && value.Value != "false" {
+			c.refuse(path, "optional is allowed only on input fields")
+		}
 	case "public":
-		if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
+		if context != apiOperation {
+			c.refuse(path, "public is allowed only on an operation")
+		} else if value.Kind != yaml.ScalarNode || value.Tag != "!!bool" {
 			c.refuse(path, "public must be true or false")
 		}
 	case "offline", "method":
@@ -378,18 +415,36 @@ func groupMap(node *yaml.Node) bool {
 	if node.Kind != yaml.MappingNode || len(node.Content) == 0 {
 		return false
 	}
+	seen := map[string]bool{}
 	for _, group := range pairs(node) {
-		if group.key.Tag != "!!str" || group.node.Kind != yaml.SequenceNode || len(group.node.Content) == 0 {
+		if !distinctName(group.key, seen) || group.node.Kind != yaml.SequenceNode || len(group.node.Content) == 0 {
 			return false
 		}
 		for _, member := range group.node.Content {
-			if member.Kind != yaml.ScalarNode || member.Tag != "!!str" {
+			if !isName(member) {
 				return false
 			}
 		}
 	}
 	return true
 }
+
+// isName reports whether a YAML scalar can be written as a bare .chik name.
+// Any other text would be read as more than one name once converted.
+func isName(node *yaml.Node) bool {
+	return node.Kind == yaml.ScalarNode && node.Tag == "!!str" && bareName.MatchString(node.Value)
+}
+
+// distinctName is isName for a mapping key that has not appeared before.
+func distinctName(key *yaml.Node, seen map[string]bool) bool {
+	if !isName(key) || seen[key.Value] {
+		return false
+	}
+	seen[key.Value] = true
+	return true
+}
+
+var bareName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // staticLiteral reports whether a default is one the grammar can write: a
 // string, null, a list, or a record, with a literal inside each.
@@ -405,8 +460,9 @@ func staticLiteral(node *yaml.Node) bool {
 		}
 		return true
 	case yaml.MappingNode:
+		seen := map[string]bool{}
 		for _, entry := range pairs(node) {
-			if !staticLiteral(entry.node) {
+			if !distinctName(entry.key, seen) || !staticLiteral(entry.node) {
 				return false
 			}
 		}

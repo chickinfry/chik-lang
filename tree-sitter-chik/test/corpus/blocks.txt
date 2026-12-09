@@ -343,3 +343,33 @@ services {
         (record
           (field_list
             (field name: (identifier) type: (primitive_type))))))))
+
+================================================================================
+An operation named public, with and without the public prefix
+================================================================================
+
+services {
+  s {
+    operations {
+      public() -> { id: id }
+      public public() -> { id: id }
+    }
+  }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (services_block
+    (service
+      name: (identifier)
+      (operation
+        name: (identifier)
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type)))))
+      (operation
+        name: (identifier)
+        (record
+          (field_list
+            (field name: (identifier) type: (primitive_type))))))))

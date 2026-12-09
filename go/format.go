@@ -229,6 +229,10 @@ func needsSpace(previous, current string) bool {
 	if previous == "=" {
 		return true
 	}
+	// The next item of a list, such as a nested list in a default.
+	if previous == "," {
+		return true
+	}
 	// A call or a generic application attaches to its name.
 	if current == "(" || current == "[" || current == "<" {
 		return false

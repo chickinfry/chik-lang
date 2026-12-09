@@ -658,7 +658,9 @@ func literalValue(node *yaml.Node) (string, bool) {
 		if node.Tag == "!!null" {
 			return "null", true
 		}
-		return literal(node)
+		// JSON escapes are the ones the .chik lexer reads.
+		value, err := json.Marshal(node.Value)
+		return string(value), err == nil
 	case yaml.SequenceNode:
 		var items []string
 		for _, item := range node.Content {

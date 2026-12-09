@@ -448,7 +448,7 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 							// stays a name.
 							members = append(members, fmt.Sprintf("%q", token.Text))
 						}
-						fmt.Fprintf(out, "          %s: [%s]\n", group.Name, strings.Join(members, ", "))
+						fmt.Fprintf(out, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
 					}
 				case NodeOperationPrice:
 					return &Error{Diagnostics: []Diagnostic{operationPriceUnavailable(part, file.Path)},
@@ -570,7 +570,8 @@ func valueYAML(file *File, node *Node) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			entries = append(entries, entry.Name+": "+value)
+			// Quoted for the same reason as a string value: null is a name here.
+			entries = append(entries, fmt.Sprintf("%q: %s", entry.Name, value))
 		}
 		return "{" + strings.Join(entries, ", ") + "}", nil
 	}

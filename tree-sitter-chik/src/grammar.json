@@ -786,6 +786,15 @@
                 "type": "ALIAS",
                 "content": {
                   "type": "STRING",
+                  "value": "public"
+                },
+                "named": true,
+                "value": "identifier"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "STRING",
                   "value": "internal"
                 },
                 "named": true,

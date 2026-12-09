@@ -442,6 +442,10 @@ func (p *parser) oneOf(path string) *Node {
 	keyword := p.next()
 	node := &Node{Kind: NodeOperationOneOf, Path: path, NameRange: nodeRange(keyword, keyword)}
 	p.expect("(", path)
+	seen := map[string]bool{}
+	report := func(code, message string, at *Node) {
+		p.diags = append(p.diags, Diagnostic{Code: code, Severity: "error", Path: at.Path, Message: message, Range: at.NameRange})
+	}
 	for p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
 		start := p.next()
 		p.next()
@@ -458,6 +462,13 @@ func (p *parser) oneOf(path string) *Node {
 		end := p.at()
 		p.expect("]", group.Path)
 		group.Range = nodeRange(start, end)
+		if len(group.Tokens) == 0 {
+			report(CodeExpectedName, "a group names at least one input field", group)
+		}
+		if seen[group.Name] {
+			report(CodeDuplicateName, "this group name appears more than once", group)
+		}
+		seen[group.Name] = true
 		node.Children = append(node.Children, group)
 		if p.atPunct(",") {
 			p.next()
@@ -467,6 +478,9 @@ func (p *parser) oneOf(path string) *Node {
 	}
 	end := p.at()
 	p.expect(")", path)
+	if len(node.Children) == 0 {
+		report(CodeExpectedName, "one_of needs at least one group", node)
+	}
 	node.Range = nodeRange(keyword, end)
 	return node
 }
