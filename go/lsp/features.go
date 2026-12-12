@@ -71,8 +71,9 @@ func isDeclaration(node *chiklang.Node) bool {
 func navigable(kind chiklang.NodeKind) bool {
 	switch kind {
 	case chiklang.NodeTypeRef, chiklang.NodeService, chiklang.NodeOperation,
-		chiklang.NodeParam, chiklang.NodeField, chiklang.NodeEntry, chiklang.NodeTable,
-		chiklang.NodeColumn, chiklang.NodeStream, chiklang.NodeAnalyticsEvent, chiklang.NodeSurvey:
+		chiklang.NodeJob, chiklang.NodeParam, chiklang.NodeField, chiklang.NodeEntry,
+		chiklang.NodeTable, chiklang.NodeColumn, chiklang.NodeStream,
+		chiklang.NodeAnalyticsEvent, chiklang.NodeSurvey:
 		return true
 	}
 	return false
@@ -143,6 +144,7 @@ func builtinItems() []CompletionItem {
 		{"database", "block"},
 		{"auth", "block"},
 		{"clients", "block"},
+		{"jobs", "block"},
 		{"streams", "block"},
 		{"analytics", "block"},
 		{"surveys", "block"},

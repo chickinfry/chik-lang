@@ -209,6 +209,7 @@ var blockKinds = map[string]NodeKind{
 	"routes":     NodeRoutesBlock,
 	"clients":    NodeClientsBlock,
 	"auth":       NodeAuthBlock,
+	"jobs":       NodeJobsBlock,
 	"streams":    NodeStreamsBlock,
 	"analytics":  NodeAnalyticsBlock,
 	"surveys":    NodeSurveysBlock,
@@ -239,6 +240,10 @@ func (p *parser) block() *Node {
 	case NodeServicesBlock:
 		for p.at().Kind == Ident {
 			node.Children = append(node.Children, p.service())
+		}
+	case NodeJobsBlock:
+		for p.at().Kind == Ident {
+			node.Children = append(node.Children, p.job(sourceName(kind)))
 		}
 	case NodeSchemaBlock:
 		for p.at().Kind == Ident {
@@ -388,6 +393,25 @@ func (p *parser) service() *Node {
 	}
 	end := p.at()
 	p.expect("}", "services."+start.Text)
+	node.Range = nodeRange(start, end)
+	return node
+}
+
+// job parses `name { ... }`, one scheduled job in a jobs block. Its entries are
+// the keys the job sets, so the block body is read like any other config block.
+func (p *parser) job(path string) *Node {
+	start := p.next()
+	node := &Node{Kind: NodeJob, Name: start.Text, Path: path + "." + start.Text, NameRange: nodeRange(start, start)}
+	if !p.expect("{", node.Path) {
+		return node
+	}
+	node.Children = p.entries(node.Path)
+	// A diagnostic on a key names the job the key belongs to.
+	for _, entry := range node.Children {
+		entry.Path = node.Path + "." + entry.Name
+	}
+	end := p.at()
+	p.expect("}", node.Path)
 	node.Range = nodeRange(start, end)
 	return node
 }
@@ -748,6 +772,8 @@ func sourceName(kind NodeKind) string {
 		return "clients"
 	case NodeAuthBlock:
 		return "auth"
+	case NodeJobsBlock:
+		return "jobs"
 	case NodeStreamsBlock:
 		return "streams"
 	case NodeAnalyticsBlock:

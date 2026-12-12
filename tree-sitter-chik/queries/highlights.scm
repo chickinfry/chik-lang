@@ -28,6 +28,7 @@
   "database"
   "auth"
   "clients"
+  "jobs"
   "streams"
   "analytics"
   "surveys"

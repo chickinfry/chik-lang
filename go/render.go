@@ -2,6 +2,7 @@ package chiklang
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -35,6 +36,8 @@ func ToYAML(file *File) ([]byte, error) {
 			err = renderClients(file, &out, block)
 		case NodeAuthBlock:
 			err = renderAuth(file, &out, block)
+		case NodeJobsBlock:
+			err = renderJobs(file, &out, block)
 		case NodeStreamsBlock:
 			err = renderStreams(file, &out, block, types)
 		case NodeAnalyticsBlock:
@@ -896,4 +899,276 @@ func columnYAML(node *Node) string {
 		parts = append(parts, fmt.Sprintf("%s: %s", field.Name, inlineOf(field)))
 	}
 	return "{" + strings.Join(parts, ", ") + "}"
+}
+
+// jobNumberKeys maps each whole-number job key to its smallest and largest value.
+var jobNumberKeys = map[string][2]int{
+	"timeout_seconds":    {1, 600},
+	"retries":            {0, 10},
+	"checkin_margin":     {1, 40_320},
+	"failure_threshold":  {1, 720},
+	"recovery_threshold": {1, 720},
+}
+
+// jobPresets are the named schedules a job may choose instead of a cron expression.
+var jobPresets = []string{"every_minute", "hourly", "daily", "weekly", "monthly"}
+
+// renderJobs writes the jobs block's YAML form: every job nested under one jobs
+// key, holding the keys the author wrote in that order. Defaults are left out,
+// because the compiler owns them.
+//
+// A job is checked while it is written, so a broken rule is refused at its key
+// instead of compiling into a schedule that means something else. Only what
+// this file says can be checked here. Whether the operation exists and is
+// server-only, the cron grammar, and the time zone database are known when the
+// whole project is compiled, so the compiler checks those from the YAML.
+func renderJobs(file *File, out *strings.Builder, block *Node) error {
+	jobs := 0
+	names := map[string]bool{}
+	for _, job := range block.Children {
+		if job.Kind != NodeJob {
+			continue
+		}
+		if !lowerSnake.MatchString(job.Name) {
+			return entryError(file, job, "job names use lower_snake_case")
+		}
+		if names[job.Name] {
+			return entryError(file, job, fmt.Sprintf("job %q is declared twice", job.Name))
+		}
+		names[job.Name] = true
+		if jobs == 0 {
+			out.WriteString("jobs:\n")
+		}
+		jobs++
+		fmt.Fprintf(out, "  %q:\n", job.Name)
+		if err := renderJob(file, out, job); err != nil {
+			return err
+		}
+	}
+	if jobs == 0 {
+		out.WriteString("jobs: {}\n")
+	}
+	return nil
+}
+
+// renderJob writes one job's keys and refuses a value that breaks its rule.
+func renderJob(file *File, out *strings.Builder, job *Node) error {
+	keys := map[string]bool{}
+	for _, entry := range job.Children {
+		if keys[entry.Name] {
+			return entryError(file, entry, entry.Name+" is declared twice")
+		}
+		keys[entry.Name] = true
+		value := child(entry, 0)
+		switch entry.Name {
+		case "operation", "time_zone":
+			text, ok := stringText(value)
+			if !ok {
+				return entryError(file, entry, entry.Name+" must be a string")
+			}
+			if entry.Name == "operation" && !qualifiedOperation(text) {
+				return entryError(file, entry, `operation must name an operation as "service.operation"`)
+			}
+			fmt.Fprintf(out, "    %s: %q\n", entry.Name, text)
+		case "input":
+			if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
+				return entryError(file, entry, "input must be a mapping")
+			}
+			var input strings.Builder
+			if !jobInput(&input, value) {
+				return entryError(file, entry, "input must hold only strings, numbers, booleans, null, lists, and mappings")
+			}
+			if input.Len() > 4<<20 {
+				return entryError(file, entry, "input must be no larger than 4 MiB")
+			}
+			fmt.Fprintf(out, "    input: %s\n", input.String())
+		case "schedule":
+			if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
+				return entryError(file, entry, "schedule must be a record with one cron or preset")
+			}
+			if err := renderSchedule(file, out, entry, value); err != nil {
+				return err
+			}
+		default:
+			bounds, known := jobNumberKeys[entry.Name]
+			if !known {
+				return unknownEntry(file, entry)
+			}
+			amount, ok := jobNumber(value)
+			if !ok || amount < bounds[0] || amount > bounds[1] {
+				return entryError(file, entry, fmt.Sprintf("%s must be a whole number between %d and %d", entry.Name, bounds[0], bounds[1]))
+			}
+			fmt.Fprintf(out, "    %s: %d\n", entry.Name, amount)
+		}
+	}
+	for _, name := range []string{"operation", "schedule"} {
+		if !keys[name] {
+			return entryError(file, job, "a job needs "+name)
+		}
+	}
+	return nil
+}
+
+// renderSchedule writes a schedule as exactly one of a cron expression or a
+// preset. A cron expression keeps five fields, so no two runs start less than a
+// minute apart, and it holds neither a CRON_TZ= prefix nor an @ descriptor:
+// time_zone names the zone and a preset names the descriptor.
+func renderSchedule(file *File, out *strings.Builder, entry *Node, record *Node) error {
+	var cron, preset *Node
+	for _, field := range record.Children {
+		if field.Name != "cron" && field.Name != "preset" {
+			return unknownEntry(file, field)
+		}
+		if field.Name == "cron" {
+			if cron != nil {
+				return entryError(file, field, "cron is declared twice")
+			}
+			cron = field
+			continue
+		}
+		if preset != nil {
+			return entryError(file, field, "preset is declared twice")
+		}
+		preset = field
+	}
+	// Neither or both leaves the schedule without one meaning.
+	if (cron == nil) == (preset == nil) {
+		return entryError(file, entry, "schedule must specify exactly one of cron or preset")
+	}
+	if preset != nil {
+		name, ok := stringText(child(preset, 0))
+		if !ok {
+			return entryError(file, preset, "preset must be a string")
+		}
+		if !slices.Contains(jobPresets, name) {
+			return entryError(file, preset, "unsupported schedule preset")
+		}
+		fmt.Fprintf(out, "    schedule: {preset: %q}\n", name)
+		return nil
+	}
+	expression, ok := stringText(child(cron, 0))
+	if !ok {
+		return entryError(file, cron, "cron must be a string")
+	}
+	if len(strings.Fields(expression)) != 5 || strings.ContainsAny(expression, "=@") {
+		return entryError(file, cron, "cron must contain five fields with a one-minute minimum interval")
+	}
+	fmt.Fprintf(out, "    schedule: {cron: %q}\n", strings.Join(strings.Fields(expression), " "))
+	return nil
+}
+
+// qualifiedOperation reports whether text names an operation as service.operation.
+func qualifiedOperation(text string) bool {
+	service, name, qualified := strings.Cut(text, ".")
+	return qualified && lowerSnake.MatchString(service) && lowerSnake.MatchString(name)
+}
+
+// stringText returns the text of a value that is one string literal.
+func stringText(node *Node) (string, bool) {
+	if node == nil || node.Kind != NodeTypeRef || len(node.Tokens) != 1 || node.Tokens[0].Kind != String {
+		return "", false
+	}
+	return node.Tokens[0].Text, true
+}
+
+// jobNumber reads a value that is one whole number written in base ten, so a
+// leading zero keeps its place value instead of the octal one YAML gives it.
+func jobNumber(node *Node) (int, bool) {
+	if node == nil || node.Kind != NodeTypeRef || len(node.Tokens) != 1 || node.Tokens[0].Kind != Number {
+		return 0, false
+	}
+	value, err := strconv.Atoi(node.Tokens[0].Text)
+	return value, err == nil
+}
+
+// jobInput writes a job input as one YAML flow mapping of JSON values. A bare
+// word is the string it spells, except for true, false, and null, and every
+// string is quoted, so the YAML reader cannot take a value for another type.
+// It reports false for a value with no such form, such as a repeated key.
+func jobInput(out *strings.Builder, node *Node) bool {
+	if node == nil {
+		return false
+	}
+	switch node.Kind {
+	case NodeTypeRecord:
+		if node.Name != "" {
+			return false
+		}
+		keys := map[string]bool{}
+		out.WriteString("{")
+		for index, entry := range node.Children {
+			if entry.Kind != NodeEntry || keys[entry.Name] {
+				return false
+			}
+			keys[entry.Name] = true
+			if index > 0 {
+				out.WriteString(", ")
+			}
+			fmt.Fprintf(out, "%q: ", entry.Name)
+			if !jobInput(out, child(entry, 0)) {
+				return false
+			}
+		}
+		out.WriteString("}")
+		return true
+	case NodeTypeList:
+		out.WriteString("[")
+		for index, item := range node.Children {
+			if index > 0 {
+				out.WriteString(", ")
+			}
+			if !jobInput(out, item) {
+				return false
+			}
+		}
+		out.WriteString("]")
+		return true
+	case NodeTypeRef:
+		if len(node.Tokens) != 1 {
+			return false
+		}
+		token := node.Tokens[0]
+		switch token.Kind {
+		case String:
+			fmt.Fprintf(out, "%q", token.Text)
+		case Number:
+			return jobInputNumber(out, token.Text)
+		case Ident:
+			switch token.Text {
+			case "true", "false", "null":
+				out.WriteString(token.Text)
+			default:
+				fmt.Fprintf(out, "%q", token.Text)
+			}
+		default:
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+// jobInputNumber writes an input number in base ten. An integer stays exact, so
+// one too large for 64 bits is refused rather than rounded. A decimal is
+// written without an exponent, which the lexer has no token for, and keeps a
+// fraction digit so the reader still sees a decimal.
+func jobInputNumber(out *strings.Builder, text string) bool {
+	if !strings.Contains(text, ".") {
+		value, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
+			return false
+		}
+		fmt.Fprintf(out, "%d", value)
+		return true
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil {
+		return false
+	}
+	decimal := strconv.FormatFloat(value, 'f', -1, 64)
+	if !strings.Contains(decimal, ".") {
+		decimal += ".0"
+	}
+	out.WriteString(decimal)
+	return true
 }

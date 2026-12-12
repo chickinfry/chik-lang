@@ -1292,6 +1292,10 @@
     "named": false
   },
   {
+    "type": "jobs",
+    "named": false
+  },
+  {
     "type": "json",
     "named": false
   },
