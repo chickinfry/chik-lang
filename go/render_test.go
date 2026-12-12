@@ -22,6 +22,10 @@ func TestUnknownEntryIsRefusedNotDropped(t *testing.T) {
 		{"database", "database {\n  profile: \"postgresql\"\n  nonsense: \"x\"\n}\n", "nonsense"},
 		{"auth", "auth {\n  methods: [\"email-password\"]\n  nonsense: \"x\"\n}\n", "nonsense"},
 		{"auth", "auth { vendor: { name: \"example\", tenant: \"sample\" } }\n", "tenant"},
+		{"auth", "auth { vendor: clerk { issuer: \"https://example.test\" } }\n", "vendor"},
+		{"auth", "auth { vendor: clerk {} }\n", "vendor"},
+		{"auth", "auth { vendor: { name: \"a\", name: \"b\" } }\n", "declared twice"},
+		{"auth", "auth { methods: [\"email-password\"]\n  methods: [\"device\"] }\n", "declared twice"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			file := Parse("chik/"+test.name+".chik", test.source)

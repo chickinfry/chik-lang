@@ -16,6 +16,7 @@ func TestConvertRefusesLoss(t *testing.T) {
 		{"invalid vendor", "auth", "auth: {vendor: example}\n", "vendor"},
 		{"non-string audience", "auth", "auth: {vendor: {audience: 7}}\n", "audience"},
 		{"repeated vendor", "auth", "auth: {vendor: {name: a}, vendor: {name: b}}\n", "vendor"},
+		{"empty vendor", "auth", "auth: {vendor: {}}\n", "auth.vendor"},
 		{"one_of group", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          rows:\n            type: list\n            optional: true\n            items:\n              a: {type: string, optional: true}\n              b: {type: string, optional: true}\n            one_of: {x: [a, b]}\n", "one_of"},
 		{"default without optional", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, default: \"x\"}\n", "default requires optional"},
 		{"default that is not a literal", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, optional: true, default: true}\n", "a default must be a string"},

@@ -380,6 +380,8 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 					c.refuseKey(child, "invalid value for "+child, entry.key)
 				case path == "auth.vendor" && entry.node.Tag != "!!str":
 					c.refuseKey(child, child+" must be a string", entry.key)
+				case child == "auth.vendor" && len(pairs(entry.node)) == 0:
+					c.refuseKey(child, "auth.vendor must declare name, issuer, or audience", entry.key)
 				}
 			}
 			if context == streamsDocument && entry.name != "streams" {
