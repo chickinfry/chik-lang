@@ -26,6 +26,7 @@ func TestUnknownEntryIsRefusedNotDropped(t *testing.T) {
 		{"auth", "auth { vendor: clerk {} }\n", "vendor"},
 		{"auth", "auth { vendor: { name: \"a\", name: \"b\" } }\n", "declared twice"},
 		{"auth", "auth { methods: [\"email-password\"]\n  methods: [\"device\"] }\n", "declared twice"},
+		{"auth", "auth { vendor: {} }\n", "auth.vendor"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			file := Parse("chik/"+test.name+".chik", test.source)

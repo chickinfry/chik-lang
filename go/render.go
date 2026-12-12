@@ -690,8 +690,7 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 				}
 			}
 			if len(value.Children) == 0 {
-				fmt.Fprintf(out, "  vendor: {}\n")
-				continue
+				return entryError(file, entry, "auth.vendor must declare name, issuer, or audience")
 			}
 		}
 		if value != nil && value.Kind == NodeTypeList {

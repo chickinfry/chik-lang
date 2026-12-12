@@ -290,7 +290,7 @@ auth {
 }
 ```
 
-`vendor` names a customer-owned issuer. Its fields `name`, `issuer`, and
+`vendor` names an external issuer. Its fields `name`, `issuer`, and
 `audience` are strings.
 
 Email verification is `required` unless the block sets
