@@ -480,10 +480,10 @@ func convertAuth(mapping *yaml.Node) (string, []Diagnostic) {
 	out.WriteString("auth {\n")
 	for _, entry := range pairs(auth) {
 		out.WriteString(commentLines(entry.key, "  "))
-		switch entry.name {
-		case "methods", "origins":
+		switch entry.node.Kind {
+		case yaml.SequenceNode:
 			fmt.Fprintf(&out, "  %s: %s\n", entry.name, quoteList(entry.node))
-		case "session", "email", "rate_limits":
+		case yaml.MappingNode:
 			out.WriteString("  " + entry.name + ": {\n")
 			for _, inner := range pairs(entry.node) {
 				out.WriteString(commentLines(inner.key, "    "))

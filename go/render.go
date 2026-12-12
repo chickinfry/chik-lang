@@ -658,16 +658,41 @@ func renderClients(file *File, out *strings.Builder, block *Node) error {
 
 func renderAuth(file *File, out *strings.Builder, block *Node) error {
 	out.WriteString("auth:\n")
+	seen := map[string]bool{}
 	for _, entry := range block.Children {
 		// The auth keys the compiler knows. Anything else is refused here with a
 		// position rather than handed to YAML, whose error names no line in the
 		// .chik file.
-		switch entry.Name {
-		case "methods", "origins", "signup", "browser_session", "session", "email", "rate_limits":
-		default:
+		if authKeys["auth"][entry.Name] == 0 {
 			return unknownEntry(file, entry)
 		}
+		if seen[entry.Name] {
+			return entryError(file, entry, fmt.Sprintf("%s is declared twice", entry.Name))
+		}
+		seen[entry.Name] = true
 		value := child(entry, 0)
+		if entry.Name == "vendor" {
+			if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
+				return entryError(file, entry, "auth.vendor must be a record")
+			}
+			vendorSeen := map[string]bool{}
+			for _, field := range value.Children {
+				if authKeys["auth.vendor"][field.Name] == 0 {
+					return unknownEntry(file, field)
+				}
+				if vendorSeen[field.Name] {
+					return entryError(file, field, fmt.Sprintf("auth.vendor.%s is declared twice", field.Name))
+				}
+				vendorSeen[field.Name] = true
+				v := child(field, 0)
+				if v == nil || len(v.Tokens) != 1 || v.Tokens[0].Kind != String {
+					return entryError(file, field, "auth.vendor fields must be strings")
+				}
+			}
+			if len(value.Children) == 0 {
+				return entryError(file, entry, "auth.vendor must declare name, issuer, or audience")
+			}
+		}
 		if value != nil && value.Kind == NodeTypeList {
 			fmt.Fprintf(out, "  %s: %s\n", entry.Name, listOf(value))
 			continue
