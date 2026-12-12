@@ -21,6 +21,7 @@ func TestUnknownEntryIsRefusedNotDropped(t *testing.T) {
 		{"project", "project {\n  name: \"demo\"\n  nonsense: \"x\"\n}\n", "nonsense"},
 		{"database", "database {\n  profile: \"postgresql\"\n  nonsense: \"x\"\n}\n", "nonsense"},
 		{"auth", "auth {\n  methods: [\"email-password\"]\n  nonsense: \"x\"\n}\n", "nonsense"},
+		{"auth", "auth { vendor: { name: \"example\", tenant: \"sample\" } }\n", "tenant"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			file := Parse("chik/"+test.name+".chik", test.source)

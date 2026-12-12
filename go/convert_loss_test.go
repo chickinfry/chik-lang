@@ -10,6 +10,12 @@ import (
 // declaration.
 func TestConvertRefusesLoss(t *testing.T) {
 	cases := []struct{ name, role, source, want string }{
+		{"unknown auth root", "auth", "auth: {}\nextra: true\n", "extra"},
+		{"unknown auth policy", "auth", "auth: {other: {name: example}}\n", "other"},
+		{"unknown vendor field", "auth", "auth: {vendor: {name: example, tenant: sample}}\n", "tenant"},
+		{"invalid vendor", "auth", "auth: {vendor: example}\n", "vendor"},
+		{"non-string audience", "auth", "auth: {vendor: {audience: 7}}\n", "audience"},
+		{"repeated vendor", "auth", "auth: {vendor: {name: a}, vendor: {name: b}}\n", "vendor"},
 		{"one_of group", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          rows:\n            type: list\n            optional: true\n            items:\n              a: {type: string, optional: true}\n              b: {type: string, optional: true}\n            one_of: {x: [a, b]}\n", "one_of"},
 		{"default without optional", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, default: \"x\"}\n", "default requires optional"},
 		{"default that is not a literal", "api", "services:\n  s:\n    operations:\n      o:\n        input:\n          a: {type: string, optional: true, default: true}\n", "a default must be a string"},
@@ -40,6 +46,21 @@ func TestConvertRefusesLoss(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConvertKeepsAuthVendor(t *testing.T) {
+	source := []byte(`auth:
+  vendor:
+    name: example
+    issuer: https://login.example.test
+    audience: "007"
+  origins: [https://app.example.test]
+`)
+	converted, diagnostics := Convert("auth", source)
+	if len(diagnostics) != 0 {
+		t.Fatalf("refused: %+v", diagnostics)
+	}
+	assertRenderedYAML(t, "auth", converted, source)
 }
 
 // TestConvertKeepsWholeNumbers keeps a whole number a number. Quoting every

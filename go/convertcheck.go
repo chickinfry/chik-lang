@@ -276,6 +276,17 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 	return Pos{Line: lineNumber, Column: 1 + utf8.RuneCountInString(c.lines[lineNumber-1][:end])}
 }
 
+var authKeys = map[string]map[string]yaml.Kind{
+	"": {"auth": yaml.MappingNode},
+	"auth": {
+		"methods": yaml.SequenceNode, "origins": yaml.SequenceNode,
+		"signup": yaml.ScalarNode, "browser_session": yaml.ScalarNode,
+		"session": yaml.MappingNode, "email": yaml.MappingNode, "rate_limits": yaml.MappingNode,
+		"vendor": yaml.MappingNode,
+	},
+	"auth.vendor": {"name": yaml.ScalarNode, "issuer": yaml.ScalarNode, "audience": yaml.ScalarNode},
+}
+
 var (
 	streamYAMLFieldTypes = map[string]bool{
 		"id":        true,
@@ -349,10 +360,27 @@ func (c *convertCheck) walk(node *yaml.Node, path string, context apiMapping) {
 			c.checkTypedField(node, path, "analytics event", analyticsFieldNames, analyticsYAMLFieldTypes)
 			return
 		}
+		var seenAuth map[string]bool
+		if c.role == "auth" && authKeys[path] != nil {
+			seenAuth = map[string]bool{}
+		}
 		for _, entry := range pairs(node) {
 			child := path + "." + entry.name
 			if path == "" {
 				child = entry.name
+			}
+			if seenAuth != nil {
+				kind := authKeys[path][entry.name]
+				switch {
+				case kind == 0 || !distinctName(entry.key, seenAuth):
+					c.refuseKey(child, fmt.Sprintf("unknown or repeated auth key %q", entry.name), entry.key)
+				case child == "auth" && entry.node.Tag == "!!null":
+					continue
+				case entry.node.Kind != kind || entry.node.Tag == "!!null":
+					c.refuseKey(child, "invalid value for "+child, entry.key)
+				case path == "auth.vendor" && entry.node.Tag != "!!str":
+					c.refuseKey(child, child+" must be a string", entry.key)
+				}
 			}
 			if context == streamsDocument && entry.name != "streams" {
 				c.refuseKey(child, fmt.Sprintf("unknown top-level key %q in streams file", entry.name), entry.key)

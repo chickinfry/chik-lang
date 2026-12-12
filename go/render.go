@@ -662,12 +662,24 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 		// The auth keys the compiler knows. Anything else is refused here with a
 		// position rather than handed to YAML, whose error names no line in the
 		// .chik file.
-		switch entry.Name {
-		case "methods", "origins", "signup", "browser_session", "session", "email", "rate_limits":
-		default:
+		if authKeys["auth"][entry.Name] == 0 {
 			return unknownEntry(file, entry)
 		}
 		value := child(entry, 0)
+		if entry.Name == "vendor" {
+			if value == nil || value.Kind != NodeTypeRecord {
+				return entryError(file, entry, "auth.vendor must be a record")
+			}
+			for _, field := range value.Children {
+				if authKeys["auth.vendor"][field.Name] == 0 {
+					return unknownEntry(file, field)
+				}
+				v := child(field, 0)
+				if v == nil || len(v.Tokens) != 1 || v.Tokens[0].Kind != String {
+					return entryError(file, field, "auth.vendor fields must be strings")
+				}
+			}
+		}
 		if value != nil && value.Kind == NodeTypeList {
 			fmt.Fprintf(out, "  %s: %s\n", entry.Name, listOf(value))
 			continue
