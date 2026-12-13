@@ -286,8 +286,12 @@ auth {
   session: { idle_timeout_seconds: 2592000 }
   email: { verification: "required", transport: "platform" }
   rate_limits: { signup: { signal: "email", max: 5, window_seconds: 60 } }
+  vendor: { name: "clerk", issuer: "https://login.example.test", audience: "urn:app" }
 }
 ```
+
+`vendor` names an external issuer. Its fields `name`, `issuer`, and
+`audience` are strings.
 
 Email verification is `required` unless the block sets
 `email: { verification: "off" }`, so a block with any sign-in method needs a
