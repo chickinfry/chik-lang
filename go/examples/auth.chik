@@ -3,4 +3,5 @@ auth {
   origins: ["https://app.example.test"]
   signup: "open"
   browser_session: false
+  mfa: true
 }
