@@ -387,6 +387,40 @@ func TestJobsRefuseBrokenRules(t *testing.T) {
 	}
 }
 
+// TestJobsInputSizeCountsStoredJSON pins the 4 MiB input limit to the bytes
+// the compiler stores: the JSON encoding of the decoded mapping. The YAML
+// flow spelling adds a space after each colon, so measuring the YAML text
+// refuses an input whose stored JSON is exactly 4 MiB. Characters the
+// compiler encoder escapes differently from a stock encoder must also count
+// as the compiler counts them, so an input at the limit passes and one byte
+// over the limit is refused.
+func TestJobsInputSizeCountsStoredJSON(t *testing.T) {
+	const operation, schedule = `operation: "posts.digest"`, `schedule: { preset: "daily" }`
+	job := func(fill string) string {
+		return "jobs {\n  a {\n    " + operation + "\n    " + schedule + "\n    input: { x: \"" + fill + "\" }\n  }\n}\n"
+	}
+	// The stored JSON is {"x":"..."}: eight bytes around the fill, so a fill
+	// of 4 MiB minus eight letters lands exactly on the limit.
+	for _, fill := range []string{strings.Repeat("a", 4<<20-8), strings.Repeat("&", 4<<20-8)} {
+		file := Parse("chik/jobs.chik", job(fill))
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("the source should parse: %+v", file.Diagnostics)
+		}
+		if _, err := ToYAML(file); err != nil {
+			t.Fatalf("an input whose stored JSON is exactly 4 MiB must render: %v", err)
+		}
+	}
+	for _, fill := range []string{strings.Repeat("a", 4<<20-7), strings.Repeat("&", 4<<20-7)} {
+		file := Parse("chik/jobs.chik", job(fill))
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("the source should parse: %+v", file.Diagnostics)
+		}
+		if _, err := ToYAML(file); err == nil {
+			t.Fatalf("an input whose stored JSON is one byte over 4 MiB must be refused")
+		}
+	}
+}
+
 // TestOperationParametersShareOneInputMapping pins the YAML input shape: one
 // input mapping per operation no matter how many parameters it takes. Opening
 // the mapping per parameter repeats the key, which YAML rejects.

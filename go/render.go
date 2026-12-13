@@ -1,10 +1,13 @@
 package chiklang
 
 import (
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // ToYAML renders a parsed .chik file as the YAML document that expresses the
@@ -978,7 +981,17 @@ func renderJob(file *File, out *strings.Builder, job *Node) error {
 			if !jobInput(&input, value) {
 				return entryError(file, entry, "input must hold only strings, numbers, booleans, null, lists, and mappings")
 			}
-			if input.Len() > 4<<20 {
+			// The compiler measures the input as the JSON it stores (compiler/jobs.go
+			// marshals the decoded mapping and refuses more than 4 MiB), so this
+			// limit must count the same bytes. The YAML spelling adds a space after
+			// each colon and quotes differently, which would refuse an input the
+			// compiler accepts exactly at the limit.
+			decoded, ok := jobInputValue(value)
+			if !ok {
+				return entryError(file, entry, "input must hold only strings, numbers, booleans, null, lists, and mappings")
+			}
+			encoded, err := jsonv2.Marshal(decoded)
+			if err != nil || len(encoded) > 4<<20 {
 				return entryError(file, entry, "input must be no larger than 4 MiB")
 			}
 			fmt.Fprintf(out, "    input: %s\n", input.String())
@@ -1146,6 +1159,21 @@ func jobInput(out *strings.Builder, node *Node) bool {
 		return true
 	}
 	return false
+}
+
+// jobInputValue decodes the YAML spelling jobInput wrote back into a value,
+// so the size limit counts the bytes the compiler stores after its own
+// decode and JSON marshal (compiler/jobs.go), not the YAML text.
+func jobInputValue(node *Node) (any, bool) {
+	var rendered strings.Builder
+	if !jobInput(&rendered, node) {
+		return nil, false
+	}
+	var decoded any
+	if err := yaml.Unmarshal([]byte(rendered.String()), &decoded); err != nil {
+		return nil, false
+	}
+	return decoded, true
 }
 
 // jobInputNumber writes an input number in base ten. An integer stays exact, so
