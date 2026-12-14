@@ -4,4 +4,5 @@ auth {
   signup: "open"
   browser_session: false
   mfa: true
+  bot_protection: "custom"
 }

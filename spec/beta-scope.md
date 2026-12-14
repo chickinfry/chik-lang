@@ -284,6 +284,7 @@ auth {
   signup: "open"
   browser_session: false
   mfa: true
+  bot_protection: "custom"
   session: { idle_timeout_seconds: 2592000 }
   email: { verification: "required", transport: "platform" }
   rate_limits: { signup: { signal: "email", max: 5, window_seconds: 60 } }
@@ -292,6 +293,8 @@ auth {
 ```
 
 `mfa` turns on multifactor authentication for sign-in. It is a boolean and defaults to off when omitted.
+
+`bot_protection` selects signup bot protection (`custom` or `off`) and defaults to off when omitted.
 
 `vendor` names an external issuer. Its fields `name`, `issuer`, and
 `audience` are strings.

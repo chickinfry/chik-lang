@@ -280,7 +280,7 @@ var authKeys = map[string]map[string]yaml.Kind{
 	"": {"auth": yaml.MappingNode},
 	"auth": {
 		"methods": yaml.SequenceNode, "origins": yaml.SequenceNode,
-		"signup": yaml.ScalarNode, "browser_session": yaml.ScalarNode, "mfa": yaml.ScalarNode,
+		"signup": yaml.ScalarNode, "browser_session": yaml.ScalarNode, "mfa": yaml.ScalarNode, "bot_protection": yaml.ScalarNode,
 		"session": yaml.MappingNode, "email": yaml.MappingNode, "rate_limits": yaml.MappingNode,
 		"vendor": yaml.MappingNode,
 	},
