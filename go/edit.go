@@ -143,6 +143,11 @@ func insertionSpan(file *File, container unit, text string) span {
 		}
 		end--
 	}
+	// A deletion of the last entry takes its whole line. Starting on the next line
+	// keeps the two edits apart, so one call can replace the last entry.
+	if next := lineEnd(file.Source, end); next <= closing {
+		return span{start: next, end: next, text: indent + text + "\n"}
+	}
 	return span{start: end, end: end, text: "\n" + indent + text}
 }
 

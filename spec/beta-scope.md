@@ -296,9 +296,12 @@ auth {
 }
 ```
 
-`account_linking` decides whether a Google or GitHub sign-in joins an existing
-account with the same email address. It is `"automatic"` or `"manual"` and
-defaults to `"automatic"` when omitted.
+`account_linking` applies when `methods` includes `"google"` or `"github"`. It
+decides what happens when a new provider sign-in has the email address of an
+existing account. `"automatic"`, the default, links the two after the address is
+confirmed. If the provider has not confirmed it, the user first enters a code
+sent to that address. `"manual"` refuses the sign-in. The user signs in to the
+existing account and links the provider there.
 
 `mfa` turns on multifactor authentication for sign-in. It is a boolean and defaults to off when omitted.
 

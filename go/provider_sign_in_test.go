@@ -46,3 +46,49 @@ func TestEditAddsAnAuthEntry(t *testing.T) {
 		})
 	}
 }
+
+func TestEditReplacesTheLastEntryInOneCall(t *testing.T) {
+	linking := Change{Path: "auth.account_linking", Text: "account_linking: \"manual\""}
+	for _, test := range []struct {
+		name, source, want string
+		changes            []Change
+	}{
+		{
+			name:    "last entry",
+			source:  "auth {\n  methods: [\"google\"]\n  session: { idle_timeout_seconds: 86400 }\n}\n",
+			want:    "auth {\n  methods: [\"google\"]\n  account_linking: \"manual\"\n}\n",
+			changes: []Change{{Path: "auth.session"}, linking},
+		},
+		{
+			name:    "only entry",
+			source:  "auth {\n  session: { idle_timeout_seconds: 86400 }\n}\n",
+			want:    "auth {\n  account_linking: \"manual\"\n}\n",
+			changes: []Change{{Path: "auth.session"}, linking},
+		},
+		{
+			name:    "last entry on several lines",
+			source:  "auth {\n  methods: [\"google\"]\n  email: {\n    verification: \"off\",\n  }\n}\n",
+			want:    "auth {\n  methods: [\"google\"]\n  account_linking: \"manual\"\n}\n",
+			changes: []Change{{Path: "auth.email"}, linking},
+		},
+		{
+			name:    "two additions",
+			source:  "auth {\n  methods: [\"google\"]\n  session: { idle_timeout_seconds: 86400 }\n}\n",
+			want:    "auth {\n  methods: [\"google\"]\n  account_linking: \"manual\"\n  signup: \"open\"\n}\n",
+			changes: []Change{{Path: "auth.session"}, linking, {Path: "auth.signup", Text: "signup: \"open\""}},
+		},
+		{
+			name:    "block on one line",
+			source:  "auth { methods: [\"google\"]; session: { idle_timeout_seconds: 86400 } }\n",
+			want:    "auth { methods: [\"google\"]\n  account_linking: \"manual\" }\n",
+			changes: []Change{{Path: "auth.session"}, linking},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			result := Edit(Parse("chik/auth.chik", test.source), test.changes)
+			if len(result.Diagnostics) != 0 || result.Source != test.want {
+				t.Fatalf("Edit = %q, %+v\nwant %q", result.Source, result.Diagnostics, test.want)
+			}
+		})
+	}
+}
