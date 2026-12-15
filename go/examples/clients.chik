@@ -1,3 +1,4 @@
 clients {
   web: { template: "typescript", api: "full" }
+  admin: { template: "typescript", api: "full", auth: { redirect_uris: ["https://admin.example.test/done", "myapp://auth/callback"] } }
 }

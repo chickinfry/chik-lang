@@ -76,7 +76,7 @@ func insertionPoint(file *File, path string) (unit, bool) {
 		}
 	}
 	if ref.kind != NodeService && ref.kind != NodeServicesBlock && ref.kind != NodeStreamsBlock &&
-		ref.kind != NodeSurveysBlock && ref.kind != NodeAnalyticsBlock &&
+		ref.kind != NodeSurveysBlock && ref.kind != NodeAnalyticsBlock && ref.kind != NodeAuthBlock &&
 		!(ref.kind == NodeEntry && (parent == "events" || parent == "collection")) {
 		return unit{}, false
 	}
@@ -324,6 +324,7 @@ func declarationPaths(file *File) map[string]unit {
 				}
 			}
 		case NodeAuthBlock:
+			add("auth", block)
 			for _, entry := range block.Children {
 				if entry.Name != "" {
 					add("auth."+entry.Name, entry)

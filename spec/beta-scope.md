@@ -200,8 +200,12 @@ no beta form yet.
 ```text
 clients {
   web: { template: "typescript", api: "full" }
+  admin: { template: "typescript", api: "full", auth: { redirect_uris: ["https://admin.example.test/done", "myapp://auth/callback"] } }
 }
 ```
+
+`auth.redirect_uris` lists the exact addresses a Google or GitHub sign-in may
+return to in that app.
 
 ## streams.chik
 
@@ -279,8 +283,9 @@ and `stop_after` (`>= 1`).
 
 ```text
 auth {
-  methods: ["email-password"]
+  methods: ["email-password", "google"]
   origins: ["https://app.example.test"]
+  account_linking: "manual"
   signup: "open"
   browser_session: false
   mfa: true
@@ -290,6 +295,10 @@ auth {
   vendor: { name: "clerk", issuer: "https://login.example.test", audience: "urn:app" }
 }
 ```
+
+`account_linking` decides whether a Google or GitHub sign-in joins an existing
+account with the same email address. It is `"automatic"` or `"manual"` and
+defaults to `"automatic"` when omitted.
 
 `mfa` turns on multifactor authentication for sign-in. It is a boolean and defaults to off when omitted.
 
