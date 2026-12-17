@@ -229,6 +229,31 @@ func TestCompletionOffersTypesAndBuiltins(t *testing.T) {
 	}
 }
 
+// TestCompletionOffersJobsAndTheirNames keeps the jobs block and the jobs it
+// declares in the completion list, where every other block and declaration is.
+func TestCompletionOffersJobsAndTheirNames(t *testing.T) {
+	open := `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///p/chik/jobs.chik","version":1,"text":"jobs {\n  daily_digest {\n    operation: \"posts.digest\"\n    schedule: { preset: \"daily\" }\n  }\n}\n"}}}`
+	completion := `{"jsonrpc":"2.0","id":3,"method":"textDocument/completion","params":{"textDocument":{"uri":"file:///p/chik/jobs.chik"},"position":{"line":1,"character":2}}}`
+	replies := run(t, open, completion)
+	var list CompletionList
+	for _, reply := range replies {
+		if string(reply.ID) == "3" {
+			if err := json.Unmarshal(reply.Result, &list); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	labels := map[string]bool{}
+	for _, item := range list.Items {
+		labels[item.Label] = true
+	}
+	for _, want := range []string{"jobs", "daily_digest"} {
+		if !labels[want] {
+			t.Errorf("completion is missing %q: %+v", want, labels)
+		}
+	}
+}
+
 func TestFormattingReturnsTheFormatterOutput(t *testing.T) {
 	open := `{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":"file:///p/chik/api.chik","version":1,"text":"types {\n    Post = { id: id }\n}\n"}}}`
 	format := `{"jsonrpc":"2.0","id":4,"method":"textDocument/formatting","params":{"textDocument":{"uri":"file:///p/chik/api.chik"},"options":{}}}`

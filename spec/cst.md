@@ -37,6 +37,8 @@ owns, including punctuation.
 | `ApiBlock` | decls | |
 | `ClientsBlock` | decls | |
 | `AuthBlock` | decls | |
+| `JobsBlock` | jobs | |
+| `Job` | decls | One named block per scheduled job. |
 | `StreamsBlock` | streams | |
 | `Stream` | entries | Named stream inside `streams`. |
 | `AnalyticsBlock` | collection and events sections | |
