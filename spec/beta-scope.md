@@ -1,8 +1,8 @@
 # Beta scope
 
 The beta ships `.chik` for the declarations listed here. Project AI connections
-use `.chik` as their source. Routes, custom operation addresses, and `Page<T>`
-stay outside the beta scope.
+and scheduled jobs use `.chik` as their source. Routes, custom operation
+addresses, and `Page<T>` stay outside the beta scope.
 
 This page lists what the beta grammar must cover, derived from the current YAML
 schema. Anything not listed here is out of scope, even though the grammar draft
@@ -200,8 +200,12 @@ no beta form yet.
 ```text
 clients {
   web: { template: "typescript", api: "full" }
+  admin: { template: "typescript", api: "full", auth: { redirect_uris: ["https://admin.example.test/done", "myapp://auth/callback"] } }
 }
 ```
+
+`auth.redirect_uris` lists the exact addresses a Google or GitHub sign-in may
+return to in that app.
 
 ## streams.chik
 
@@ -279,8 +283,9 @@ and `stop_after` (`>= 1`).
 
 ```text
 auth {
-  methods: ["email-password"]
+  methods: ["email-password", "google"]
   origins: ["https://app.example.test"]
+  account_linking: "manual"
   signup: "open"
   browser_session: false
   mfa: true
@@ -291,6 +296,13 @@ auth {
   vendor: { name: "clerk", issuer: "https://login.example.test", audience: "urn:app" }
 }
 ```
+
+`account_linking` applies when `methods` includes `"google"` or `"github"`. It
+decides what happens when a new provider sign-in has the email address of an
+existing account. `"automatic"`, the default, links the two after the address is
+confirmed. If the provider has not confirmed it, the user first enters a code
+sent to that address. `"manual"` refuses the sign-in. The user signs in to the
+existing account and links the provider there.
 
 `mfa` turns on multifactor authentication for sign-in. It is a boolean and defaults to off when omitted.
 
@@ -303,6 +315,54 @@ Email verification is `required` unless the block sets
 `email: { verification: "off" }`, so a block with any sign-in method needs a
 place to send the link even when it has no `email` key: declare exactly one
 origin, or declare `email.link_base`.
+
+## jobs.chik
+
+A project declares its scheduled jobs in `.chik`. Each job is a named block
+inside `jobs`, and its keys say which operation to run and when.
+
+```text
+jobs {
+  daily_digest {
+    operation: "posts.digest"
+    input: { value: "scheduled" }
+    schedule: { cron: "30 9 * * *" }
+    time_zone: "Asia/Seoul"
+    timeout_seconds: 600
+  }
+  cleanup {
+    operation: "posts.prune"
+    schedule: { preset: "hourly" }
+    retries: 0
+    checkin_margin: 3
+    failure_threshold: 2
+    recovery_threshold: 4
+  }
+}
+```
+
+| Key | Value | Default |
+| --- | --- | --- |
+| `operation` | A server-only operation, written as `"service.operation"`. | Required |
+| `input` | A record of the values the operation receives: strings, numbers, `true`, `false`, `null`, lists, and records. | `{}` |
+| `schedule` | A record with exactly one key: `cron` with a five-field cron expression, or `preset` with `"every_minute"`, `"hourly"`, `"daily"`, `"weekly"`, or `"monthly"`. | Required |
+| `time_zone` | An IANA time zone name. | `"UTC"` |
+| `timeout_seconds` | A whole number from 1 to 600. | 300 |
+| `retries` | A whole number from 0 to 10. | 2 |
+| `checkin_margin` | A whole number from 1 to 40320. | 1 |
+| `failure_threshold` | A whole number from 1 to 720. | 1 |
+| `recovery_threshold` | A whole number from 1 to 720. | 1 |
+
+Job names use lower snake case. A job accepts no other key, and `operation` and
+`schedule` are required. Write only the keys a job changes; a key left out takes
+its default.
+
+An `input` record holds data. A bare word other than `true`, `false`, and `null`
+is the string it spells, and a number is read in base ten.
+
+A cron expression has five fields: minute, hour, day of month, month, and day
+of week. Whether the operation exists and is server-only, the rest of the cron
+grammar, and the time zone name are checked when the whole project is compiled.
 
 ## The control-plane key
 

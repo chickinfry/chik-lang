@@ -50,7 +50,7 @@
         },
         {
           "name": "keyword.other.role.chik",
-          "match": "\\b(project|database|auth|clients|streams|analytics|surveys)\\b"
+          "match": "\\b(project|database|auth|clients|jobs|streams|analytics|surveys)\\b"
         }
       ]
     },

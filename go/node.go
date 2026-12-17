@@ -13,6 +13,7 @@ const (
 	NodeAPIBlock        NodeKind = "APIBlock"
 	NodeClientsBlock    NodeKind = "ClientsBlock"
 	NodeAuthBlock       NodeKind = "AuthBlock"
+	NodeJobsBlock       NodeKind = "JobsBlock"
 	NodeStreamsBlock    NodeKind = "StreamsBlock"
 	NodeStream          NodeKind = "Stream"
 	NodeAnalyticsBlock  NodeKind = "AnalyticsBlock"
@@ -24,6 +25,7 @@ const (
 	NodeServicesBlock   NodeKind = "ServicesBlock"
 	NodeRoutesBlock     NodeKind = "RoutesBlock"
 	NodeService         NodeKind = "Service"
+	NodeJob             NodeKind = "Job"
 	NodeOperation       NodeKind = "Operation"
 	// NodeOperationOneOf is the group clause written after an operation's
 	// parameters. Each child entry is one group: its name is the group name and
