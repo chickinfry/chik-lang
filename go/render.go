@@ -656,7 +656,7 @@ func renderClients(file *File, out *strings.Builder, block *Node) error {
 	for _, entry := range block.Children {
 		fmt.Fprintf(out, "  %s:\n", entry.Name)
 		for _, field := range child(entry, 0).Children {
-			fmt.Fprintf(out, "    %s: %s\n", field.Name, quoteIfString(child(field, 0)))
+			fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(child(field, 0)))
 		}
 	}
 	return nil

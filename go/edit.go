@@ -76,7 +76,7 @@ func insertionPoint(file *File, path string) (unit, bool) {
 		}
 	}
 	if ref.kind != NodeService && ref.kind != NodeServicesBlock && ref.kind != NodeStreamsBlock &&
-		ref.kind != NodeSurveysBlock && ref.kind != NodeAnalyticsBlock &&
+		ref.kind != NodeSurveysBlock && ref.kind != NodeAnalyticsBlock && ref.kind != NodeAuthBlock &&
 		!(ref.kind == NodeEntry && (parent == "events" || parent == "collection")) {
 		return unit{}, false
 	}
@@ -142,6 +142,11 @@ func insertionSpan(file *File, container unit, text string) span {
 			break
 		}
 		end--
+	}
+	// A deletion of the last entry takes its whole line. Starting on the next line
+	// keeps the two edits apart, so one call can replace the last entry.
+	if next := lineEnd(file.Source, end); next <= closing {
+		return span{start: next, end: next, text: indent + text + "\n"}
 	}
 	return span{start: end, end: end, text: "\n" + indent + text}
 }
@@ -324,6 +329,7 @@ func declarationPaths(file *File) map[string]unit {
 				}
 			}
 		case NodeAuthBlock:
+			add("auth", block)
 			for _, entry := range block.Children {
 				if entry.Name != "" {
 					add("auth."+entry.Name, entry)

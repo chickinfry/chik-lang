@@ -279,8 +279,8 @@ func (c *convertCheck) kvKeyEnd(key *yaml.Node) Pos {
 var authKeys = map[string]map[string]yaml.Kind{
 	"": {"auth": yaml.MappingNode},
 	"auth": {
-		"methods": yaml.SequenceNode, "origins": yaml.SequenceNode,
-		"signup": yaml.ScalarNode, "browser_session": yaml.ScalarNode,
+		"methods": yaml.SequenceNode, "origins": yaml.SequenceNode, "account_linking": yaml.ScalarNode,
+		"signup": yaml.ScalarNode, "browser_session": yaml.ScalarNode, "mfa": yaml.ScalarNode,
 		"session": yaml.MappingNode, "email": yaml.MappingNode, "rate_limits": yaml.MappingNode,
 		"vendor": yaml.MappingNode,
 	},

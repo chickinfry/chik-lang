@@ -200,8 +200,12 @@ no beta form yet.
 ```text
 clients {
   web: { template: "typescript", api: "full" }
+  admin: { template: "typescript", api: "full", auth: { redirect_uris: ["https://admin.example.test/done", "myapp://auth/callback"] } }
 }
 ```
+
+`auth.redirect_uris` lists the exact addresses a Google or GitHub sign-in may
+return to in that app.
 
 ## streams.chik
 
@@ -279,16 +283,27 @@ and `stop_after` (`>= 1`).
 
 ```text
 auth {
-  methods: ["email-password"]
+  methods: ["email-password", "google"]
   origins: ["https://app.example.test"]
+  account_linking: "manual"
   signup: "open"
   browser_session: false
+  mfa: true
   session: { idle_timeout_seconds: 2592000 }
   email: { verification: "required", transport: "platform" }
   rate_limits: { signup: { signal: "email", max: 5, window_seconds: 60 } }
   vendor: { name: "clerk", issuer: "https://login.example.test", audience: "urn:app" }
 }
 ```
+
+`account_linking` applies when `methods` includes `"google"` or `"github"`. It
+decides what happens when a new provider sign-in has the email address of an
+existing account. `"automatic"`, the default, links the two after the address is
+confirmed. If the provider has not confirmed it, the user first enters a code
+sent to that address. `"manual"` refuses the sign-in. The user signs in to the
+existing account and links the provider there.
+
+`mfa` turns on multifactor authentication for sign-in. It is a boolean and defaults to off when omitted.
 
 `vendor` names an external issuer. Its fields `name`, `issuer`, and
 `audience` are strings.
