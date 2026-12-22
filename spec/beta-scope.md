@@ -267,6 +267,12 @@ surveys {
     show_after: "order_paid"
     share: 25
     stop_after: 500
+    text: {
+      send: { en: "Send", fr: "Envoyer" },
+      dismiss: { en: "Close", fr: "Fermer" },
+      other: { en: "Your answer", fr: "Votre réponse" },
+      failed: { en: "Could not send your answer. Try again.", fr: "Envoi impossible. Réessayez." },
+    }
     questions {
       recommend {
         type: "score"
@@ -297,8 +303,9 @@ surveys {
 ```
 
 Each named survey declares `locales` and one or more `questions`, and optionally
-`show_after`, `share` (`0` to `100`), `once` (`true` or `false`) and
-`stop_after` (`>= 1`). Each question declares `type` (`"score"`, `"choice"`, or
+`show_after`, `share` (`0` to `100`), `once` (`true` or `false`),
+`stop_after` (`>= 1`) and `text` (the form's `send`, `dismiss`, `other` and
+`failed` texts, one string for each of `locales`). Each question declares `type` (`"score"`, `"choice"`, or
 `"text"`) and `question`, and optionally `required`, `labels` (two texts for
 `"score"`) and `choices` (for `"choice"`). A survey with a required question
 cannot use `share` or `stop_after`.

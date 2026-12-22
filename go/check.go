@@ -3,6 +3,7 @@ package chiklang
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -931,7 +932,7 @@ func checkSurvey(survey *Node, report surveyReport) {
 			continue
 		}
 		switch entry.Name {
-		case "locales", "questions":
+		case "locales", "questions", "text":
 		case "show_after":
 			v, ok := stringValue(child(entry, 0))
 			if !ok || strings.TrimSpace(v) == "" {
@@ -971,6 +972,10 @@ func checkSurvey(survey *Node, report surveyReport) {
 		} else {
 			locales = items
 		}
+	}
+
+	if entry := settings["text"]; entry != nil {
+		checkSurveyFormTexts(entry, locales, report)
 	}
 
 	questions := settings["questions"]
@@ -1060,6 +1065,30 @@ func checkSurveyQuestion(question *Node, locales []string, report surveyReport) 
 		report(entry.Path, entry.Range, CodeInvalidModifier, `choices is only valid when type is "choice"`)
 	}
 	return required
+}
+
+// surveyFormTexts are the texts of the survey form itself.
+var surveyFormTexts = []string{"send", "dismiss", "other", "failed"}
+
+// checkSurveyFormTexts holds every written form text to the rule of a question.
+// A text that is not written keeps its default.
+func checkSurveyFormTexts(entry *Node, locales []string, report surveyReport) {
+	value := child(entry, 0)
+	if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
+		report(entry.Path, entry.Range, CodeInvalidModifier, `text holds send, dismiss, other and failed, such as {send: {en: "..."}}`)
+		return
+	}
+	settings := surveySettingsOf(value, report)
+	for _, setting := range value.Children {
+		if settings[setting.Name] != setting {
+			continue
+		}
+		if !slices.Contains(surveyFormTexts, setting.Name) {
+			report(setting.Path, setting.NameRange, CodeInvalidModifier, "unknown survey text "+setting.Name)
+			continue
+		}
+		checkSurveyText(setting, child(setting, 0), locales, report)
+	}
 }
 
 // checkSurveyText requires one non-blank string for every declared locale.

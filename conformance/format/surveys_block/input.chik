@@ -4,6 +4,12 @@ surveys {
     show_after: "order_paid"
     share: 25
     stop_after: 500
+    text: {
+      send: {en: "Send", fr: "Envoyer"},
+      dismiss: {en: "Close", fr: "Fermer"},
+      other: {en: "Your answer", fr: "Votre réponse"},
+      failed: {en: "Could not send your answer. Try again.", fr: "Envoi impossible. Réessayez."},
+    }
     questions {
       recommend {
         type: "score"

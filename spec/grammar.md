@@ -375,7 +375,9 @@ survey_entry   = "locales", ":", "[", string, {",", string}, [","], "]"
                | "show_after", ":", string
                | "share", ":", number
                | "once", ":", boolean
-               | "stop_after", ":", number ;
+               | "stop_after", ":", number
+               | "text", ":", "{", [form_text, {",", form_text}, [","]], "}" ;
+form_text      = ("send" | "dismiss" | "other" | "failed"), ":", survey_text ;
 question       = name, "{", {question_entry, [semi]}, "}" ;
 question_entry = "type", ":", string
                | "required", ":", boolean
@@ -396,6 +398,12 @@ surveys {
     show_after: "order_paid"
     share: 25
     stop_after: 500
+    text: {
+      send: { en: "Send", fr: "Envoyer" },
+      dismiss: { en: "Close", fr: "Fermer" },
+      other: { en: "Your answer", fr: "Votre réponse" },
+      failed: { en: "Could not send your answer. Try again.", fr: "Envoi impossible. Réessayez." },
+    }
     questions {
       recommend {
         type: "score"
@@ -438,6 +446,7 @@ survey.
 | `share` | integer `0` to `100` | Optional percentage of eligible respondents sampled into the survey (default `100`). |
 | `once` | boolean | Optional per-person ask-once flag (`true` by default). |
 | `stop_after` | integer `>= 1` | Optional number of respondents after which the survey stops accepting answers. |
+| `text` | form texts | Optional texts of the survey form: `send` (submit button), `dismiss` (name of the close button), `other` (name of the input beside an `other` choice) and `failed` (shown when answers could not be sent). Each is a text like `question`. One that is not written keeps its default. |
 
 | Question key | Value | Meaning |
 | --- | --- | --- |

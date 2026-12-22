@@ -265,6 +265,42 @@ func TestCheckAnalyticsAndSurveysDiagnostics(t *testing.T) {
 			wantCode: CodeInvalidModifier,
 		},
 		{
+			name:     "form text without a locale",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\", \"fr\"] text: {send: {en: \"Go\"}} questions { q { type: \"text\" question: {en: \"Q\", fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "form text with an extra locale",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\", \"fr\"] text: {send: {en: \"Go\", fr: \"Oui\", de: \"Los\"}} questions { q { type: \"text\" question: {en: \"Q\", fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "blank form text",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\", \"fr\"] text: {dismiss: {en: \" \", fr: \"Non\"}} questions { q { type: \"text\" question: {en: \"Q\", fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "form text as a string",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\", \"fr\"] text: {send: \"Go\"} questions { q { type: \"text\" question: {en: \"Q\", fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "unknown form text",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\", \"fr\"] text: {cancel: {en: \"No\", fr: \"Non\"}} questions { q { type: \"text\" question: {en: \"Q\", fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "text that is not a record",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\", \"fr\"] text: \"Go\" questions { q { type: \"text\" question: {en: \"Q\", fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
 			name:     "old single-question form",
 			path:     "chik/surveys.chik",
 			source:   "surveys {\n  nps { type: \"text\" question: \"Q\" show_after: \"e\" }\n}\n",
@@ -376,6 +412,10 @@ func TestConvertAnalyticsAndSurveysStrictAndRoundTrip(t *testing.T) {
 		{
 			role: "surveys",
 			yaml: "surveys:\n  referral_score:\n    locales: [en, fr]\n    share: 25\n    once: true\n    stop_after: 500\n    questions:\n      recommend:\n        type: score\n        question: {en: \"Recommend?\", fr: \"Recommander ?\"}\n        labels: [{en: \"No\", fr: \"Non\"}, {en: \"Yes\", fr: \"Oui\"}]\n      source:\n        type: choice\n        question: {en: \"Source?\", fr: \"Source ?\"}\n        choices:\n          - {value: \"2_10\", label: {en: \"A\", fr: \"Un\"}}\n          - {value: other, label: {en: \"Other\", fr: \"Autre\"}, other: true}\n",
+		},
+		{
+			role: "surveys",
+			yaml: "surveys:\n  quick:\n    locales: [en, fr]\n    text:\n      send: {en: Go, fr: Envoyer}\n      failed: {en: \"Not sent.\", fr: \"Non envoyé.\"}\n    questions:\n      q:\n        type: text\n        question: {en: \"Any thoughts?\", fr: \"Un avis ?\"}\n",
 		},
 	}
 	for _, tc := range roundTrips {

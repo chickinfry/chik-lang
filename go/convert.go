@@ -873,9 +873,23 @@ func convertSurveySettings(out *strings.Builder, node *yaml.Node, path, indent s
 			out.WriteString(indent + "}\n")
 			continue
 		}
-		known := map[string]bool{"type": !survey, "question": !survey, "required": !survey, "labels": !survey, "choices": !survey, "locales": survey, "show_after": survey, "share": survey, "once": survey, "stop_after": survey}
+		known := map[string]bool{"type": !survey, "question": !survey, "required": !survey, "labels": !survey, "choices": !survey, "locales": survey, "show_after": survey, "share": survey, "once": survey, "stop_after": survey, "text": survey}
 		if !known[entry.name] {
 			return refuse(entry.name, fmt.Sprintf("unknown survey key %q", entry.name))
+		}
+		// The form texts put one text on each line.
+		if survey && entry.name == "text" && entry.node != nil && entry.node.Kind == yaml.MappingNode {
+			fmt.Fprintf(out, "%stext: {\n", indent)
+			for _, field := range pairs(entry.node) {
+				value, ok := surveyLiteral(field.node)
+				if !ok || !surveyKey.MatchString(field.name) {
+					return refuse(entry.name, "text holds a value with no .chik spelling")
+				}
+				out.WriteString(commentLines(field.key, indent+"  "))
+				fmt.Fprintf(out, "%s  %s: %s,\n", indent, field.name, value)
+			}
+			out.WriteString(indent + "}\n")
+			continue
 		}
 		// choices and labels put one item on each line, the rest stay inline.
 		if (entry.name == "choices" || entry.name == "labels") && entry.node != nil && entry.node.Kind == yaml.SequenceNode {
