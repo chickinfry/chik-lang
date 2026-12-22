@@ -20,6 +20,7 @@ const (
 	NodeAnalyticsEvent  NodeKind = "AnalyticsEvent"
 	NodeSurveysBlock    NodeKind = "SurveysBlock"
 	NodeSurvey          NodeKind = "Survey"
+	NodeSurveyQuestion  NodeKind = "SurveyQuestion"
 	NodeExtensionsBlock NodeKind = "ExtensionsBlock"
 	NodeTypesBlock      NodeKind = "TypesBlock"
 	NodeServicesBlock   NodeKind = "ServicesBlock"

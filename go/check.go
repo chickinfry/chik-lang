@@ -3,6 +3,7 @@ package chiklang
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -866,7 +867,7 @@ func checkAnalyticsRecordFields(file *File, types map[string]*Node, record *Node
 // calls it before rendering so invalid surveys never render to YAML.
 func checkSurveys(file *File) []Diagnostic {
 	var diags []Diagnostic
-	report := func(code, path string, at Range, message string) {
+	report := func(path string, at Range, code, message string) {
 		diags = append(diags, Diagnostic{
 			Code:     code,
 			Severity: "error",
@@ -883,95 +884,282 @@ func checkSurveys(file *File) []Diagnostic {
 		seenSurveys := map[string]bool{}
 		for _, survey := range block.Children {
 			if survey.Kind != NodeSurvey {
-				report(CodeExpectedName, survey.Path, survey.Range, "expected a named survey block")
+				report(survey.Path, survey.Range, CodeExpectedName, "expected a named survey block")
 				continue
 			}
 			if !lowerSnake.MatchString(survey.Name) {
-				report(CodeInvalidName, survey.Path, survey.NameRange, "survey names use lower_snake_case")
+				report(survey.Path, survey.NameRange, CodeInvalidName, "survey names use lower_snake_case")
 			}
 			if seenSurveys[survey.Name] {
-				report(CodeDuplicateName, survey.Path, survey.NameRange, "this survey name appears more than once")
+				report(survey.Path, survey.NameRange, CodeDuplicateName, "this survey name appears more than once")
 			}
 			seenSurveys[survey.Name] = true
-
-			seen := map[string]bool{}
-			var surveyType string
-			var labelsEntry, choicesEntry *Node
-			for _, entry := range survey.Children {
-				if seen[entry.Name] {
-					report(CodeDuplicateName, entry.Path, entry.NameRange, entry.Name+" is declared twice")
-					continue
-				}
-				seen[entry.Name] = true
-				switch entry.Name {
-				case "type":
-					v, ok := stringValue(child(entry, 0))
-					if !ok || (v != "score" && v != "choice" && v != "text") {
-						report(CodeInvalidModifier, entry.Path, entry.Range, `type must be "score", "choice", or "text"`)
-						continue
-					}
-					surveyType = v
-				case "question":
-					v, ok := stringValue(child(entry, 0))
-					if !ok || strings.TrimSpace(v) == "" {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "question must be a non-empty string")
-					}
-				case "show_after":
-					v, ok := stringValue(child(entry, 0))
-					if !ok || strings.TrimSpace(v) == "" {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "show_after must be a non-empty string")
-					}
-				case "labels":
-					labelsEntry = entry
-					items, ok := stringListValues(child(entry, 0))
-					if !ok || len(items) != 2 {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "labels must be a list of two strings")
-					}
-				case "choices":
-					choicesEntry = entry
-					items, ok := stringListValues(child(entry, 0))
-					if !ok || len(items) == 0 {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "choices must be a non-empty list of strings")
-					}
-				case "share":
-					n, ok := intValue(child(entry, 0))
-					if !ok || n < 0 || n > 100 {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "share must be an integer between 0 and 100")
-					}
-				case "once":
-					if _, ok := boolValue(child(entry, 0)); !ok {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "once must be true or false")
-					}
-				case "stop_after":
-					n, ok := intValue(child(entry, 0))
-					if !ok || n < 1 {
-						report(CodeInvalidModifier, entry.Path, entry.Range, "stop_after must be an integer of at least 1")
-					}
-				default:
-					report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown survey setting "+entry.Name)
-				}
-			}
-			if !seen["type"] {
-				report(CodeInvalidModifier, survey.Path, survey.NameRange, "type is required")
-			}
-			if !seen["question"] {
-				report(CodeInvalidModifier, survey.Path, survey.NameRange, "question is required")
-			}
-			if !seen["show_after"] {
-				report(CodeInvalidModifier, survey.Path, survey.NameRange, "show_after is required")
-			}
-			if surveyType == "choice" && !seen["choices"] {
-				report(CodeInvalidModifier, survey.Path, survey.NameRange, `choices is required when type is "choice"`)
-			}
-			if labelsEntry != nil && surveyType != "" && surveyType != "score" {
-				report(CodeInvalidModifier, labelsEntry.Path, labelsEntry.Range, `labels is only valid when type is "score"`)
-			}
-			if choicesEntry != nil && surveyType != "" && surveyType != "choice" {
-				report(CodeInvalidModifier, choicesEntry.Path, choicesEntry.Range, `choices is only valid when type is "choice"`)
-			}
+			checkSurvey(survey, report)
 		}
 	}
 	return diags
+}
+
+type surveyReport func(path string, at Range, code, message string)
+
+// surveyLocale is a plain language code. A record key cannot hold a hyphen, so
+// a regional tag has no spelling here.
+var surveyLocale = regexp.MustCompile(`^[a-z]{2,3}$`)
+
+// surveyValue is a stored choice value. Unlike a name it may start with a
+// digit, so a size such as "2_10" is a value.
+var surveyValue = regexp.MustCompile(`^[a-z0-9]+(?:_[a-z0-9]+)*$`)
+
+const maxSurveyValue = 32
+
+// surveySettingsOf rejects repeated settings and returns the first of each.
+func surveySettingsOf(node *Node, report surveyReport) map[string]*Node {
+	seen := map[string]*Node{}
+	for _, entry := range node.Children {
+		if seen[entry.Name] != nil {
+			report(entry.Path, entry.NameRange, CodeDuplicateName, entry.Name+" is declared twice")
+			continue
+		}
+		seen[entry.Name] = entry
+	}
+	return seen
+}
+
+func checkSurvey(survey *Node, report surveyReport) {
+	settings := surveySettingsOf(survey, report)
+	for _, entry := range survey.Children {
+		if settings[entry.Name] != entry {
+			continue
+		}
+		switch entry.Name {
+		case "locales", "questions", "text":
+		case "show_after":
+			v, ok := stringValue(child(entry, 0))
+			if !ok || strings.TrimSpace(v) == "" {
+				report(entry.Path, entry.Range, CodeInvalidModifier, "show_after must be a non-empty string")
+			}
+		case "share":
+			n, ok := intValue(child(entry, 0))
+			if !ok || n < 0 || n > 100 {
+				report(entry.Path, entry.Range, CodeInvalidModifier, "share must be an integer between 0 and 100")
+			}
+		case "once":
+			if _, ok := boolValue(child(entry, 0)); !ok {
+				report(entry.Path, entry.Range, CodeInvalidModifier, "once must be true or false")
+			}
+		case "stop_after":
+			n, ok := intValue(child(entry, 0))
+			if !ok || n < 1 {
+				report(entry.Path, entry.Range, CodeInvalidModifier, "stop_after must be an integer of at least 1")
+			}
+		default:
+			report(entry.Path, entry.NameRange, CodeInvalidModifier, "unknown survey setting "+entry.Name)
+		}
+	}
+
+	var locales []string
+	if entry := settings["locales"]; entry == nil {
+		report(survey.Path, survey.NameRange, CodeInvalidModifier, "locales is required")
+	} else {
+		items, ok := stringListValues(child(entry, 0))
+		seen := map[string]bool{}
+		for _, item := range items {
+			ok = ok && surveyLocale.MatchString(item) && !seen[item]
+			seen[item] = true
+		}
+		if !ok || len(items) == 0 {
+			report(entry.Path, entry.Range, CodeInvalidModifier, `locales must be a non-empty list of unique language codes such as "en"`)
+		} else {
+			locales = items
+		}
+	}
+
+	if entry := settings["text"]; entry != nil {
+		checkSurveyFormTexts(entry, locales, report)
+	}
+
+	questions := settings["questions"]
+	if questions == nil || len(questions.Children) == 0 {
+		report(survey.Path, survey.NameRange, CodeInvalidModifier, "questions is required and needs at least one question")
+		return
+	}
+	required := false
+	seen := map[string]bool{}
+	for _, question := range questions.Children {
+		if question.Kind != NodeSurveyQuestion {
+			report(questions.Path, questions.Range, CodeExpectedName, "questions holds named question blocks")
+			continue
+		}
+		if !lowerSnake.MatchString(question.Name) {
+			report(question.Path, question.NameRange, CodeInvalidName, "question names use lower_snake_case")
+		}
+		if seen[question.Name] {
+			report(question.Path, question.NameRange, CodeDuplicateName, "this question name appears more than once")
+		}
+		seen[question.Name] = true
+		if checkSurveyQuestion(question, locales, report) {
+			required = true
+		}
+	}
+	if !required {
+		return
+	}
+	for _, name := range []string{"share", "stop_after"} {
+		if entry := settings[name]; entry != nil {
+			report(entry.Path, entry.Range, CodeInvalidModifier, name+" cannot be used when a question is required")
+		}
+	}
+}
+
+// checkSurveyQuestion reports whether the question is required.
+func checkSurveyQuestion(question *Node, locales []string, report surveyReport) bool {
+	settings := surveySettingsOf(question, report)
+	kind, required := "", false
+	for _, entry := range question.Children {
+		if settings[entry.Name] != entry {
+			continue
+		}
+		switch entry.Name {
+		case "type":
+			v, ok := stringValue(child(entry, 0))
+			if !ok || (v != "score" && v != "choice" && v != "text") {
+				report(entry.Path, entry.Range, CodeInvalidModifier, `type must be "score", "choice", or "text"`)
+				continue
+			}
+			kind = v
+		case "required":
+			v, ok := boolValue(child(entry, 0))
+			if !ok {
+				report(entry.Path, entry.Range, CodeInvalidModifier, "required must be true or false")
+			}
+			required = v
+		case "question":
+			checkSurveyText(entry, child(entry, 0), locales, report)
+		case "labels":
+			value := child(entry, 0)
+			if value == nil || value.Kind != NodeTypeList || len(value.Children) != 2 {
+				report(entry.Path, entry.Range, CodeInvalidModifier, "labels must be a list of two texts, one for each end of the scale")
+				continue
+			}
+			for _, label := range value.Children {
+				checkSurveyText(entry, label, locales, report)
+			}
+		case "choices":
+			checkSurveyChoices(entry, locales, report)
+		default:
+			report(entry.Path, entry.NameRange, CodeInvalidModifier, "unknown question setting "+entry.Name)
+		}
+	}
+	for _, name := range []string{"type", "question"} {
+		if settings[name] == nil {
+			report(question.Path, question.NameRange, CodeInvalidModifier, name+" is required")
+		}
+	}
+	if kind == "choice" && settings["choices"] == nil {
+		report(question.Path, question.NameRange, CodeInvalidModifier, `choices is required when type is "choice"`)
+	}
+	if entry := settings["labels"]; entry != nil && kind != "" && kind != "score" {
+		report(entry.Path, entry.Range, CodeInvalidModifier, `labels is only valid when type is "score"`)
+	}
+	if entry := settings["choices"]; entry != nil && kind != "" && kind != "choice" {
+		report(entry.Path, entry.Range, CodeInvalidModifier, `choices is only valid when type is "choice"`)
+	}
+	return required
+}
+
+// surveyFormTexts are the texts of the survey form itself.
+var surveyFormTexts = []string{"send", "dismiss", "other", "failed"}
+
+// checkSurveyFormTexts holds every written form text to the rule of a question.
+// A text that is not written keeps its default.
+func checkSurveyFormTexts(entry *Node, locales []string, report surveyReport) {
+	value := child(entry, 0)
+	if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
+		report(entry.Path, entry.Range, CodeInvalidModifier, `text holds send, dismiss, other and failed, such as {send: {en: "..."}}`)
+		return
+	}
+	settings := surveySettingsOf(value, report)
+	for _, setting := range value.Children {
+		if settings[setting.Name] != setting {
+			continue
+		}
+		if !slices.Contains(surveyFormTexts, setting.Name) {
+			report(setting.Path, setting.NameRange, CodeInvalidModifier, "unknown survey text "+setting.Name)
+			continue
+		}
+		checkSurveyText(setting, child(setting, 0), locales, report)
+	}
+}
+
+// checkSurveyText requires one non-blank string for every declared locale.
+func checkSurveyText(entry, value *Node, locales []string, report surveyReport) {
+	ok := value != nil && value.Kind == NodeTypeRecord && value.Name == "" && len(value.Children) != 0
+	seen := map[string]bool{}
+	if ok {
+		for _, text := range value.Children {
+			v, isString := stringValue(child(text, 0))
+			ok = ok && isString && strings.TrimSpace(v) != "" && !seen[text.Name]
+			seen[text.Name] = true
+		}
+	}
+	if ok && len(locales) != 0 {
+		ok = len(seen) == len(locales)
+		for _, locale := range locales {
+			ok = ok && seen[locale]
+		}
+	}
+	if !ok {
+		report(entry.Path, entry.Range, CodeInvalidModifier, entry.Name+` needs one non-empty string for each of locales, such as {en: "..."}`)
+	}
+}
+
+func checkSurveyChoices(entry *Node, locales []string, report surveyReport) {
+	list := child(entry, 0)
+	if list == nil || list.Kind != NodeTypeList || len(list.Children) < 2 {
+		report(entry.Path, entry.Range, CodeInvalidModifier, "choices must be a list of at least two choices")
+		return
+	}
+	values := map[string]bool{}
+	others := 0
+	for _, choice := range list.Children {
+		if choice.Kind != NodeTypeRecord || choice.Name != "" {
+			report(entry.Path, choice.Range, CodeInvalidModifier, `each choice is {value: "...", label: {...}}`)
+			continue
+		}
+		settings := surveySettingsOf(choice, report)
+		for _, setting := range choice.Children {
+			if settings[setting.Name] != setting {
+				continue
+			}
+			switch setting.Name {
+			case "value":
+				v, ok := stringValue(child(setting, 0))
+				if !ok || len(v) > maxSurveyValue || !surveyValue.MatchString(v) || values[v] {
+					report(entry.Path, choice.Range, CodeInvalidModifier, "choice values are unique strings of lowercase letters, digits and underscores, at most 32 characters")
+					continue
+				}
+				values[v] = true
+			case "label":
+				checkSurveyText(setting, child(setting, 0), locales, report)
+			case "other":
+				v, ok := boolValue(child(setting, 0))
+				if !ok {
+					report(entry.Path, choice.Range, CodeInvalidModifier, "other must be true or false")
+				}
+				if v {
+					others++
+				}
+			default:
+				report(entry.Path, choice.Range, CodeInvalidModifier, "unknown choice setting "+setting.Name)
+			}
+		}
+		if settings["value"] == nil || settings["label"] == nil {
+			report(entry.Path, choice.Range, CodeInvalidModifier, "each choice needs value and label")
+		}
+	}
+	if others > 1 {
+		report(entry.Path, entry.Range, CodeInvalidModifier, "only one choice may set other: true")
+	}
 }
 
 func stringValue(node *Node) (string, bool) {

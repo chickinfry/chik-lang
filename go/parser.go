@@ -949,16 +949,25 @@ func (p *parser) analyticsSections() []*Node {
 	return nodes
 }
 
-// surveySection parses `name { key: value ... }` inside a surveys block, always
-// consuming at least one token per iteration.
+// surveySection parses one survey: `name { key: value ... questions { ... } }`.
 func (p *parser) surveySection(parentPath string) *Node {
+	return p.surveySettings(NodeSurvey, parentPath)
+}
+
+// surveySettings parses a named survey or survey question body, always
+// consuming at least one token per iteration. Only a survey holds questions.
+func (p *parser) surveySettings(kind NodeKind, parentPath string) *Node {
 	start := p.next()
 	path := parentPath + "." + start.Text
-	node := &Node{Kind: NodeSurvey, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
+	node := &Node{Kind: kind, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
 	if !p.expect("{", path) {
 		return node
 	}
 	for p.at().Kind != EOF && !p.atPunct("}") {
+		if kind == NodeSurvey && p.at().Kind == Ident && p.at().Text == "questions" && p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
+			node.Children = append(node.Children, p.surveyQuestions(path))
+			continue
+		}
 		if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
 			entryStart := p.next()
 			p.next()
@@ -971,6 +980,26 @@ func (p *parser) surveySection(parentPath string) *Node {
 			continue
 		}
 		p.fail(CodeExpectedName, path, "expected a setting")
+		p.next()
+	}
+	end := p.at()
+	p.expect("}", path)
+	node.Range = nodeRange(start, end)
+	return node
+}
+
+// surveyQuestions parses `questions { <name> { key: value ... } ... }`.
+func (p *parser) surveyQuestions(parentPath string) *Node {
+	start := p.next()
+	p.next()
+	path := parentPath + "." + start.Text
+	node := &Node{Kind: NodeEntry, Name: start.Text, Path: path, NameRange: nodeRange(start, start)}
+	for p.at().Kind != EOF && !p.atPunct("}") {
+		if p.at().Kind == Ident {
+			node.Children = append(node.Children, p.surveySettings(NodeSurveyQuestion, path))
+			continue
+		}
+		p.fail(CodeExpectedName, path, "expected a question name")
 		p.next()
 	}
 	end := p.at()

@@ -57,13 +57,16 @@ events:
 `,
 		"surveys": `surveys:
   referral_score:
-    type: score
-    question: "How likely are you to recommend this product?"
+    locales: [en]
     show_after: order_paid
-    labels: ["Not likely", "Very likely"]
     share: 25
     once: true
     stop_after: 500
+    questions:
+      recommend:
+        type: score
+        question: {en: "How likely are you to recommend this product?"}
+        labels: [{en: "Not likely"}, {en: "Very likely"}]
 `,
 	}
 	// Legacy extensions are migrated into project.chik as capabilities.

@@ -863,33 +863,45 @@ func renderSurveys(file *File, out *strings.Builder, block *Node) error {
 	for _, survey := range block.Children {
 		fmt.Fprintf(out, "  %q:\n", survey.Name)
 		for _, entry := range survey.Children {
-			switch entry.Name {
-			case "type", "question", "show_after":
-				v, _ := stringValue(child(entry, 0))
-				fmt.Fprintf(out, "    %s: %q\n", entry.Name, v)
-			case "labels":
-				items, _ := stringListValues(child(entry, 0))
-				fmt.Fprintf(out, "    labels: [%q, %q]\n", items[0], items[1])
-			case "choices":
-				items, _ := stringListValues(child(entry, 0))
-				quoted := make([]string, 0, len(items))
-				for _, item := range items {
-					quoted = append(quoted, fmt.Sprintf("%q", item))
+			if entry.Name != "questions" {
+				fmt.Fprintf(out, "    %s: %s\n", entry.Name, surveyYAML(child(entry, 0)))
+				continue
+			}
+			out.WriteString("    questions:\n")
+			for _, question := range entry.Children {
+				fmt.Fprintf(out, "      %q:\n", question.Name)
+				for _, setting := range question.Children {
+					fmt.Fprintf(out, "        %s: %s\n", setting.Name, surveyYAML(child(setting, 0)))
 				}
-				fmt.Fprintf(out, "    choices: [%s]\n", strings.Join(quoted, ", "))
-			case "share":
-				n, _ := intValue(child(entry, 0))
-				fmt.Fprintf(out, "    share: %d\n", n)
-			case "once":
-				v, _ := boolValue(child(entry, 0))
-				fmt.Fprintf(out, "    once: %t\n", v)
-			case "stop_after":
-				n, _ := intValue(child(entry, 0))
-				fmt.Fprintf(out, "    stop_after: %d\n", n)
 			}
 		}
 	}
 	return nil
+}
+
+// surveyYAML writes a checked survey value as a YAML flow value.
+func surveyYAML(node *Node) string {
+	if node == nil {
+		return "null"
+	}
+	switch node.Kind {
+	case NodeTypeList:
+		items := make([]string, 0, len(node.Children))
+		for _, item := range node.Children {
+			items = append(items, surveyYAML(item))
+		}
+		return "[" + strings.Join(items, ", ") + "]"
+	case NodeTypeRecord:
+		fields := make([]string, 0, len(node.Children))
+		for _, field := range node.Children {
+			fields = append(fields, fmt.Sprintf("%q: %s", field.Name, surveyYAML(child(field, 0))))
+		}
+		return "{" + strings.Join(fields, ", ") + "}"
+	}
+	if value, ok := stringValue(node); ok {
+		return fmt.Sprintf("%q", value)
+	}
+	return node.Name
 }
 
 // columnYAML renders one column's metadata as a flow mapping.

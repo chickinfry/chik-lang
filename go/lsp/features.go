@@ -27,7 +27,7 @@ func (s *server) definition(out io.Writer, message *Message) error {
 	if err != nil {
 		return s.replyError(out, message.ID, -32603, err.Error())
 	}
-	return s.reply(out, message.ID, s.resolveInWorkspace(doc, params.Position))
+	return s.reply(out, message.ID, doc.resolve(params.Position))
 }
 
 type declaration struct {
@@ -73,7 +73,7 @@ func navigable(kind chiklang.NodeKind) bool {
 	case chiklang.NodeTypeRef, chiklang.NodeService, chiklang.NodeOperation,
 		chiklang.NodeJob, chiklang.NodeParam, chiklang.NodeField, chiklang.NodeEntry,
 		chiklang.NodeTable, chiklang.NodeColumn, chiklang.NodeStream,
-		chiklang.NodeAnalyticsEvent, chiklang.NodeSurvey:
+		chiklang.NodeAnalyticsEvent, chiklang.NodeSurvey, chiklang.NodeSurveyQuestion:
 		return true
 	}
 	return false

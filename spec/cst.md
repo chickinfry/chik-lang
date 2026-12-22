@@ -45,6 +45,7 @@ owns, including punctuation.
 | `AnalyticsEvent` | entries | Named event inside `analytics.events`. |
 | `SurveysBlock` | surveys | |
 | `Survey` | entries | Named survey inside `surveys`. |
+| `SurveyQuestion` | entries | Named question inside a survey's `questions`. |
 | `ExtensionsBlock` | decls | |
 | `TypesBlock` | type decls | Named record types in `api.chik`, `streams.chik`, and `analytics.chik`. |
 | `ServicesBlock` | services | |

@@ -4,6 +4,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -820,96 +821,142 @@ func convertSurveys(mapping *yaml.Node) (string, []Diagnostic) {
 	out.WriteString("surveys {\n")
 	seenSurveys := map[string]bool{}
 	for _, surveyEntry := range pairs(surveysNode) {
+		path := "surveys." + surveyEntry.name
 		if seenSurveys[surveyEntry.name] {
-			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name, Message: fmt.Sprintf("duplicate survey %q", surveyEntry.name)}}
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: path, Message: fmt.Sprintf("duplicate survey %q", surveyEntry.name)}}
 		}
 		seenSurveys[surveyEntry.name] = true
 		if surveyEntry.node == nil || surveyEntry.node.Kind != yaml.MappingNode {
-			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name, Message: "survey must be a mapping"}}
+			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: path, Message: "survey must be a mapping"}}
 		}
 		out.WriteString(commentLines(surveyEntry.key, "  "))
 		fmt.Fprintf(&out, "  %s {\n", surveyEntry.name)
-		seenKeys := map[string]bool{}
-		var surveyType string
-		var hasLabels, hasChoices bool
-		for _, entry := range pairs(surveyEntry.node) {
-			if seenKeys[entry.name] {
-				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + "." + entry.name, Message: fmt.Sprintf("duplicate survey key %q", entry.name)}}
-			}
-			seenKeys[entry.name] = true
-			out.WriteString(commentLines(entry.key, "    "))
-			switch entry.name {
-			case "type":
-				value, ok := scalar(entry.node)
-				if !ok || entry.node.Tag != "!!str" || (value != "score" && value != "choice" && value != "text") {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".type", Message: `type must be "score", "choice", or "text"`}}
-				}
-				surveyType = value
-				fmt.Fprintf(&out, "    type: %q\n", value)
-			case "question", "show_after":
-				value, ok := scalar(entry.node)
-				if !ok || entry.node.Tag != "!!str" || strings.TrimSpace(value) == "" {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + "." + entry.name, Message: entry.name + " must be a non-empty string"}}
-				}
-				fmt.Fprintf(&out, "    %s: %q\n", entry.name, value)
-			case "labels":
-				hasLabels = true
-				items, ok := yamlStringList(entry.node)
-				if !ok || len(items) != 2 {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".labels", Message: "labels must be a list of two strings"}}
-				}
-				fmt.Fprintf(&out, "    labels: %s\n", formatQuotedStrings(items))
-			case "choices":
-				hasChoices = true
-				items, ok := yamlStringList(entry.node)
-				if !ok || len(items) == 0 {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".choices", Message: "choices must be a non-empty list of strings"}}
-				}
-				fmt.Fprintf(&out, "    choices: %s\n", formatQuotedStrings(items))
-			case "share":
-				value, ok := literal(entry.node)
-				if !ok || entry.node.Tag != "!!int" {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".share", Message: "share must be an integer between 0 and 100"}}
-				}
-				n, err := strconv.ParseInt(value, 10, 64)
-				if err != nil || n < 0 || n > 100 {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".share", Message: "share must be an integer between 0 and 100"}}
-				}
-				fmt.Fprintf(&out, "    share: %d\n", n)
-			case "once":
-				if entry.node == nil || entry.node.Kind != yaml.ScalarNode || entry.node.Tag != "!!bool" {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".once", Message: "once must be a boolean"}}
-				}
-				var b bool
-				if err := entry.node.Decode(&b); err != nil {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".once", Message: "once must be a boolean"}}
-				}
-				fmt.Fprintf(&out, "    once: %t\n", b)
-			case "stop_after":
-				value, ok := literal(entry.node)
-				if !ok || entry.node.Tag != "!!int" {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".stop_after", Message: "stop_after must be an integer of at least 1"}}
-				}
-				n, err := strconv.ParseInt(value, 10, 64)
-				if err != nil || n < 1 {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".stop_after", Message: "stop_after must be an integer of at least 1"}}
-				}
-				fmt.Fprintf(&out, "    stop_after: %d\n", n)
-			default:
-				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + "." + entry.name, Message: fmt.Sprintf("unknown survey key %q", entry.name)}}
-			}
-		}
-		if hasLabels && surveyType != "" && surveyType != "score" {
-			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".labels", Message: `labels is only valid when type is "score"`}}
-		}
-		if hasChoices && surveyType != "" && surveyType != "choice" {
-			return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "surveys." + surveyEntry.name + ".choices", Message: `choices is only valid when type is "choice"`}}
+		if diags := convertSurveySettings(&out, surveyEntry.node, path, "    ", true); diags != nil {
+			return "", diags
 		}
 		out.WriteString("  }\n")
 	}
 	out.WriteString("}\n")
 	return out.String(), nil
 }
+
+// convertSurveySettings writes the settings of one survey or one question. It
+// checks only that each value has a .chik spelling; the declaration rules are
+// applied when the converted file is parsed again.
+func convertSurveySettings(out *strings.Builder, node *yaml.Node, path, indent string, survey bool) []Diagnostic {
+	refuse := func(name, message string) []Diagnostic {
+		return []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: path + "." + name, Message: message}}
+	}
+	seen := map[string]bool{}
+	for _, entry := range pairs(node) {
+		if seen[entry.name] {
+			return refuse(entry.name, fmt.Sprintf("duplicate survey key %q", entry.name))
+		}
+		seen[entry.name] = true
+		out.WriteString(commentLines(entry.key, indent))
+		if survey && entry.name == "questions" {
+			if entry.node == nil || entry.node.Kind != yaml.MappingNode {
+				return refuse(entry.name, "questions must be a mapping")
+			}
+			out.WriteString(indent + "questions {\n")
+			for _, question := range pairs(entry.node) {
+				if question.node == nil || question.node.Kind != yaml.MappingNode {
+					return refuse("questions."+question.name, "question must be a mapping")
+				}
+				out.WriteString(commentLines(question.key, indent+"  "))
+				fmt.Fprintf(out, "%s  %s {\n", indent, question.name)
+				if diags := convertSurveySettings(out, question.node, path+".questions."+question.name, indent+"    ", false); diags != nil {
+					return diags
+				}
+				out.WriteString(indent + "  }\n")
+			}
+			out.WriteString(indent + "}\n")
+			continue
+		}
+		known := map[string]bool{"type": !survey, "question": !survey, "required": !survey, "labels": !survey, "choices": !survey, "locales": survey, "show_after": survey, "share": survey, "once": survey, "stop_after": survey, "text": survey}
+		if !known[entry.name] {
+			return refuse(entry.name, fmt.Sprintf("unknown survey key %q", entry.name))
+		}
+		// The form texts put one text on each line.
+		if survey && entry.name == "text" && entry.node != nil && entry.node.Kind == yaml.MappingNode {
+			fmt.Fprintf(out, "%stext: {\n", indent)
+			for _, field := range pairs(entry.node) {
+				value, ok := surveyLiteral(field.node)
+				if !ok || !surveyKey.MatchString(field.name) {
+					return refuse(entry.name, "text holds a value with no .chik spelling")
+				}
+				out.WriteString(commentLines(field.key, indent+"  "))
+				fmt.Fprintf(out, "%s  %s: %s,\n", indent, field.name, value)
+			}
+			out.WriteString(indent + "}\n")
+			continue
+		}
+		// choices and labels put one item on each line, the rest stay inline.
+		if (entry.name == "choices" || entry.name == "labels") && entry.node != nil && entry.node.Kind == yaml.SequenceNode {
+			fmt.Fprintf(out, "%s%s: [\n", indent, entry.name)
+			for _, item := range entry.node.Content {
+				value, ok := surveyLiteral(item)
+				if !ok {
+					return refuse(entry.name, entry.name+" holds a value with no .chik spelling")
+				}
+				out.WriteString(commentLines(item, indent+"  "))
+				fmt.Fprintf(out, "%s  %s,\n", indent, value)
+			}
+			out.WriteString(indent + "]\n")
+			continue
+		}
+		value, ok := surveyLiteral(entry.node)
+		if !ok {
+			return refuse(entry.name, entry.name+" holds a value with no .chik spelling")
+		}
+		fmt.Fprintf(out, "%s%s: %s\n", indent, entry.name, value)
+	}
+	return nil
+}
+
+// surveyLiteral writes a survey value. A string stays a string: the words true,
+// false, and numbers are different declarations.
+func surveyLiteral(node *yaml.Node) (string, bool) {
+	if node == nil {
+		return "", false
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		switch node.Tag {
+		case "!!str":
+			return literalValue(node)
+		case "!!bool":
+			value, ok := yamlBool(node)
+			return strconv.FormatBool(value), ok
+		case "!!int":
+			return literal(node)
+		}
+	case yaml.SequenceNode:
+		items := make([]string, 0, len(node.Content))
+		for _, item := range node.Content {
+			value, ok := surveyLiteral(item)
+			if !ok {
+				return "", false
+			}
+			items = append(items, value)
+		}
+		return "[" + strings.Join(items, ", ") + "]", true
+	case yaml.MappingNode:
+		fields := make([]string, 0, len(node.Content)/2)
+		for _, field := range pairs(node) {
+			value, ok := surveyLiteral(field.node)
+			if !ok || !surveyKey.MatchString(field.name) {
+				return "", false
+			}
+			fields = append(fields, field.name+": "+value)
+		}
+		return "{" + strings.Join(fields, ", ") + "}", true
+	}
+	return "", false
+}
+
+// surveyKey is a record key the lexer reads as one name.
+var surveyKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // yamlStringList extracts a sequence of string scalars from a YAML node.
 func yamlStringList(node *yaml.Node) ([]string, bool) {
