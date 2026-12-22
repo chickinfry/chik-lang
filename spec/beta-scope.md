@@ -262,22 +262,46 @@ in the same file may be referenced inside `fields`.
 
 ```text
 surveys {
-  referral_score {
-    type: "score"
-    question: "How likely are you to recommend this product?"
+  product_feedback {
+    locales: ["en", "fr"]
     show_after: "order_paid"
-    labels: ["Not likely", "Very likely"]
     share: 25
-    once: true
     stop_after: 500
+    questions {
+      recommend {
+        type: "score"
+        question: { en: "How likely are you to recommend this product?", fr: "Recommanderiez-vous ce produit ?" }
+        labels: [{ en: "Not likely", fr: "Peu probable" }, { en: "Very likely", fr: "Très probable" }]
+      }
+      heard_from {
+        type: "choice"
+        question: { en: "How did you first hear about us?", fr: "Comment nous avez-vous connus ?" }
+        choices: [
+          { value: "friend", label: { en: "Friend or colleague", fr: "Un proche" } },
+          { value: "other", label: { en: "Other", fr: "Autre" }, other: true },
+        ]
+      }
+    }
+  }
+  first_project {
+    locales: ["en"]
+    questions {
+      goal {
+        type: "text"
+        required: true
+        question: { en: "What do you want to make first?" }
+      }
+    }
   }
 }
 ```
 
-Each named survey declares `type` (`"score"`, `"choice"`, or `"text"`),
-`question`, `show_after`, and optional `labels` (two strings for `"score"`),
-`choices` (for `"choice"`), `share` (`0` to `100`), `once` (`true` or `false`),
-and `stop_after` (`>= 1`).
+Each named survey declares `locales` and one or more `questions`, and optionally
+`show_after`, `share` (`0` to `100`), `once` (`true` or `false`) and
+`stop_after` (`>= 1`). Each question declares `type` (`"score"`, `"choice"`, or
+`"text"`) and `question`, and optionally `required`, `labels` (two texts for
+`"score"`) and `choices` (for `"choice"`). A survey with a required question
+cannot use `share` or `stop_after`.
 
 ## auth.chik
 

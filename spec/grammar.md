@@ -367,54 +367,90 @@ by `fields`.
 ## Surveys
 
 ```ebnf
-surveys_file = surveys ;
-surveys      = "surveys", "{", {survey}, "}" ;
-survey       = name, "{", {survey_entry, [semi]}, "}" ;
-survey_entry = "type", ":", string
-             | "question", ":", string
-             | "show_after", ":", string
-             | "labels", ":", "[", string, ",", string, [","], "]"
-             | "choices", ":", "[", string, {",", string}, [","], "]"
-             | "share", ":", number
-             | "once", ":", boolean
-             | "stop_after", ":", number ;
+surveys_file   = surveys ;
+surveys        = "surveys", "{", {survey}, "}" ;
+survey         = name, "{", {survey_entry, [semi]}, "}" ;
+survey_entry   = "locales", ":", "[", string, {",", string}, [","], "]"
+               | "questions", "{", question, {question}, "}"
+               | "show_after", ":", string
+               | "share", ":", number
+               | "once", ":", boolean
+               | "stop_after", ":", number ;
+question       = name, "{", {question_entry, [semi]}, "}" ;
+question_entry = "type", ":", string
+               | "required", ":", boolean
+               | "question", ":", survey_text
+               | "labels", ":", "[", survey_text, ",", survey_text, [","], "]"
+               | "choices", ":", "[", choice, ",", choice, {",", choice}, [","], "]" ;
+survey_text    = "{", name, ":", string, {",", name, ":", string}, [","], "}" ;
+choice         = "{", choice_entry, {",", choice_entry}, [","], "}" ;
+choice_entry   = "value", ":", string
+               | "label", ":", survey_text
+               | "other", ":", boolean ;
 ```
 
 ```text
 surveys {
-  referral_score {
-    type: "score"
-    question: "How likely are you to recommend this product?"
+  product_feedback {
+    locales: ["en", "fr"]
     show_after: "order_paid"
-    labels: ["Not likely", "Very likely"]
     share: 25
-    once: true
     stop_after: 500
+    questions {
+      recommend {
+        type: "score"
+        question: { en: "How likely are you to recommend this product?", fr: "Recommanderiez-vous ce produit ?" }
+        labels: [{ en: "Not likely", fr: "Peu probable" }, { en: "Very likely", fr: "Très probable" }]
+      }
+      heard_from {
+        type: "choice"
+        question: { en: "How did you first hear about us?", fr: "Comment nous avez-vous connus ?" }
+        choices: [
+          { value: "friend", label: { en: "Friend or colleague", fr: "Un proche" } },
+          { value: "other", label: { en: "Other", fr: "Autre" }, other: true },
+        ]
+      }
+    }
   }
-  first_visit {
-    type: "choice"
-    question: "How did you first hear about us?"
-    choices: ["Friend or colleague", "Search", "Other"]
-    show_after: "workspace_created"
-    once: true
-    stop_after: 500
+  first_project {
+    locales: ["en"]
+    questions {
+      goal {
+        type: "text"
+        required: true
+        question: { en: "What do you want to make first?" }
+      }
+    }
   }
 }
 ```
 
 `surveys` declares named in-product surveys in `chik/surveys.chik`. Each survey
-name is `lower_snake_case` and unique within the `surveys` block.
+name is `lower_snake_case` and unique within the `surveys` block. A survey holds
+one or more named questions, also `lower_snake_case` and unique within the
+survey.
 
-| Key | Value | Meaning |
+| Survey key | Value | Meaning |
 | --- | --- | --- |
-| `type` | `"score"`, `"choice"`, or `"text"` | Answer shape (`0`–`10` numeric scale, single choice from `choices`, or free text). |
-| `question` | string | Prompt text displayed to the respondent. |
-| `show_after` | string | Required name of the analytics event that makes the survey eligible. Cross-file resolution against `chik/analytics.chik` is validated by the project compiler (LSP resolves go-to-definition within the same `chik/` directory). |
-| `labels` | two strings | Optional lower and upper endpoint labels for `type: "score"` surveys. |
-| `choices` | non-empty list of strings | Required answer choices for `type: "choice"` surveys. |
+| `locales` | non-empty list of strings | Required. Two or three letter language codes; every text gives one string for each. The first is the default language. A regional tag such as `en-US` has no spelling here. |
+| `questions` | named blocks | Required. The questions, shown in the order they are written. |
+| `show_after` | string | Optional name of a moment in the application that offers the survey. The application reports the moment itself; it is not an analytics event. Without it the application opens the survey by name. |
 | `share` | integer `0` to `100` | Optional percentage of eligible respondents sampled into the survey (default `100`). |
 | `once` | boolean | Optional per-person ask-once flag (`true` by default). |
-| `stop_after` | integer `>= 1` | Optional target answer count after which the survey stops showing. |
+| `stop_after` | integer `>= 1` | Optional number of respondents after which the survey stops accepting answers. |
+
+| Question key | Value | Meaning |
+| --- | --- | --- |
+| `type` | `"score"`, `"choice"`, or `"text"` | Required answer shape (`0`–`10` numeric scale, single choice from `choices`, or free text). |
+| `question` | text | Required prompt displayed to the respondent. |
+| `required` | boolean | Optional (`false` by default). A survey with a required question cannot use `share` or `stop_after`. |
+| `labels` | two texts | Optional lower and upper endpoint labels for a `"score"` question. |
+| `choices` | at least two choices | Required for a `"choice"` question. |
+
+A choice has a `value`, which is stored and is the same in every language, and a
+`label`, which is shown. A value is a unique string of lowercase letters,
+digits and underscores, at most 32 characters. One choice may set `other: true`
+to also collect a short text from the respondent.
 
 ## Overlap
 

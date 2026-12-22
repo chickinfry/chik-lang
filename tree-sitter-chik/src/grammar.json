@@ -1466,7 +1466,7 @@
           "type": "REPEAT",
           "content": {
             "type": "SYMBOL",
-            "name": "config_entry"
+            "name": "_config_item"
           }
         },
         {

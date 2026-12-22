@@ -280,10 +280,11 @@ module.exports = grammar({
       "}",
     ),
 
+    // A survey holds settings and a `questions` section of named questions.
     survey: $ => seq(
       field("name", $.identifier),
       "{",
-      repeat($.config_entry),
+      repeat($._config_item),
       "}",
     ),
 

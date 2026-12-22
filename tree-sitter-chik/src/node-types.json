@@ -962,6 +962,10 @@
         {
           "type": "config_entry",
           "named": true
+        },
+        {
+          "type": "config_section",
+          "named": true
         }
       ]
     }

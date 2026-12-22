@@ -533,26 +533,22 @@ analytics {
                 optional: (optional_modifier)))))))))
 
 ================================================================================
-surveys block with score and choice surveys
+surveys block with named questions
 ================================================================================
 
 surveys {
   referral_score {
-    type: "score"
-    question: "How likely are you to recommend this product?"
-    show_after: "order_paid"
-    labels: ["Not likely", "Very likely"]
+    locales: ["en"]
     share: 25
-    once: true
-    stop_after: 500
-  }
-  first_visit {
-    type: "choice"
-    question: "How did you first hear about us?"
-    choices: ["Friend", "Search", "Other"]
-    show_after: "workspace_created"
-    once: true
-    stop_after: 500
+    questions {
+      source {
+        type: "choice"
+        question: { en: "How did you first hear about us?" }
+        choices: [
+          { value: "other", label: { en: "Other" }, other: true },
+        ]
+      }
+    }
   }
 }
 
@@ -562,22 +558,24 @@ surveys {
   (surveys_block
     (survey
       name: (identifier)
-      (config_entry name: (identifier) value: (config_value (string)))
-      (config_entry name: (identifier) value: (config_value (string)))
-      (config_entry name: (identifier) value: (config_value (string)))
-      (config_entry
-        name: (identifier)
-        value: (config_value (config_list (config_value (string)) (config_value (string)))))
+      (config_entry name: (identifier) value: (config_value (config_list (config_value (string)))))
       (config_entry name: (identifier) value: (config_value (number)))
-      (config_entry name: (identifier) value: (config_value (boolean)))
-      (config_entry name: (identifier) value: (config_value (number))))
-    (survey
-      name: (identifier)
-      (config_entry name: (identifier) value: (config_value (string)))
-      (config_entry name: (identifier) value: (config_value (string)))
-      (config_entry
+      (config_section
         name: (identifier)
-        value: (config_value (config_list (config_value (string)) (config_value (string)) (config_value (string)))))
-      (config_entry name: (identifier) value: (config_value (string)))
-      (config_entry name: (identifier) value: (config_value (boolean)))
-      (config_entry name: (identifier) value: (config_value (number))))))
+        (config_section
+          name: (identifier)
+          (config_entry name: (identifier) value: (config_value (string)))
+          (config_entry
+            name: (identifier)
+            value: (config_value (config_record (config_entry name: (identifier) value: (config_value (string))))))
+          (config_entry
+            name: (identifier)
+            value: (config_value
+              (config_list
+                (config_value
+                  (config_record
+                    (config_entry name: (identifier) value: (config_value (string)))
+                    (config_entry
+                      name: (identifier)
+                      value: (config_value (config_record (config_entry name: (identifier) value: (config_value (string))))))
+                    (config_entry name: (identifier) value: (config_value (boolean)))))))))))))

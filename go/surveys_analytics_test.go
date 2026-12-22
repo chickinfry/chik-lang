@@ -60,21 +60,33 @@ analytics {
 
 	surveysSrc := `surveys {
   referral_score {
-    type: "score"
-    question: "How likely are you to recommend this product?"
+    locales: ["en", "fr"]
     show_after: "order_paid"
-    labels: ["Not likely", "Very likely"]
     share: 25
-    once: true
     stop_after: 500
+    questions {
+      recommend {
+        type: "score"
+        question: {en: "Would you recommend this?", fr: "Le recommanderiez-vous ?"}
+        labels: [{en: "No", fr: "Non"}, {en: "Yes", fr: "Oui"}]
+      }
+    }
   }
   first_visit {
-    type: "choice"
-    question: "How did you first hear about us?"
-    choices: ["Friend or colleague", "Search", "Other"]
-    show_after: "workspace_created"
+    locales: ["en"]
     once: false
-    stop_after: 100
+    questions {
+      source {
+        type: "choice"
+        required: true
+        question: {en: "How did you first hear about us?"}
+        choices: [
+          {value: "friend", label: {en: "Friend"}},
+          {value: "2_10", label: {en: "Two to ten"}},
+          {value: "other", label: {en: "Other"}, other: true},
+        ]
+      }
+    }
   }
 }
 `
@@ -141,43 +153,79 @@ func TestCheckAnalyticsAndSurveysDiagnostics(t *testing.T) {
 		{
 			name:     "duplicate survey name",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  a { type: \"text\" question: \"Q1\" show_after: \"e\" }\n  a { type: \"text\" question: \"Q2\" show_after: \"e\" }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: {en: \"Q\"} } } }\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 			wantCode: CodeDuplicateName,
 		},
 		{
 			name:     "non-snake survey name",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  BadName { type: \"text\" question: \"Q\" show_after: \"e\" }\n}\n",
+			source:   "surveys {\n  BadName { locales: [\"en\"] questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 			wantCode: CodeInvalidName,
 		},
 		{
-			name:     "invalid survey type",
+			name:     "duplicate question name",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  nps { type: \"bogus\" question: \"Q\" show_after: \"e\" }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: {en: \"Q\"} } q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
+			wantCode: CodeDuplicateName,
+		},
+		{
+			name:     "invalid question type",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"bogus\" question: {en: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "missing locale text",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: {fr: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "plain string question",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: \"Q\" } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "regional locale",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en-US\"] questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 			wantCode: CodeInvalidModifier,
 		},
 		{
 			name:     "share above 100",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" share: 500 }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] share: 500 questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 			wantCode: CodeInvalidModifier,
 		},
 		{
 			name:     "share float rejected",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" share: 1.5 }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] share: 1.5 questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 			wantCode: CodeInvalidModifier,
 		},
 		{
 			name:     "stop_after negative rejected",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" stop_after: -1 }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] stop_after: -1 questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 			wantCode: CodeInvalidModifier,
 		},
 		{
 			name:     "once string rejected",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  nps { type: \"score\" question: \"Q\" show_after: \"e\" once: \"yes\" }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] once: \"yes\" questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "required question with share",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] share: 50 questions { q { type: \"text\" question: {en: \"Q\"} required: true } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "required question with stop_after",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] stop_after: 5 questions { q { type: \"text\" question: {en: \"Q\"} required: true } } }\n}\n",
 			wantCode: CodeInvalidModifier,
 		},
 		{
@@ -187,9 +235,39 @@ func TestCheckAnalyticsAndSurveysDiagnostics(t *testing.T) {
 			wantCode: CodeInvalidModifier,
 		},
 		{
-			name:     "choice survey missing choices",
+			name:     "choice question missing choices",
 			path:     "chik/surveys.chik",
-			source:   "surveys {\n  nps { type: \"choice\" question: \"Q\" show_after: \"e\" }\n}\n",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"choice\" question: {en: \"Q\"}  } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "single choice",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"choice\" question: {en: \"Q\"} choices: [{value: \"a\", label: {en: \"A\"}}] } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "duplicate choice value",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"choice\" question: {en: \"Q\"} choices: [{value: \"a\", label: {en: \"A\"}}, {value: \"a\", label: {en: \"B\"}}] } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "two other choices",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"choice\" question: {en: \"Q\"} choices: [{value: \"a\", label: {en: \"A\"}, other: true}, {value: \"b\", label: {en: \"B\"}, other: true}] } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "labels on a text question",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: {en: \"Q\"} labels: [{en: \"A\"}, {en: \"B\"}] } } }\n}\n",
+			wantCode: CodeInvalidModifier,
+		},
+		{
+			name:     "old single-question form",
+			path:     "chik/surveys.chik",
+			source:   "surveys {\n  nps { type: \"text\" question: \"Q\" show_after: \"e\" }\n}\n",
 			wantCode: CodeInvalidModifier,
 		},
 		{
@@ -253,19 +331,19 @@ func TestToYAMLRejectsMalformedAnalyticsAndSurveys(t *testing.T) {
 			source: "analytics {\n  events {\n    e { from: [\"server\", { a: \"b\" }] }\n  }\n}\n",
 		},
 		{
-			name:   "non-scalar in survey choices",
+			name:   "non-record in survey choices",
 			path:   "chik/surveys.chik",
-			source: "surveys {\n  s { type: \"choice\" question: \"Q\" show_after: \"e\" choices: [\"a\", { x: \"y\" }] }\n}\n",
+			source: "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"choice\" question: {en: \"Q\"} choices: [\"a\", \"b\"] } } }\n}\n",
 		},
 		{
-			name:   "nested value in question",
+			name:   "nested value in question text",
 			path:   "chik/surveys.chik",
-			source: "surveys {\n  s { type: \"text\" question: { a: \"b\" } show_after: \"e\" }\n}\n",
+			source: "surveys {\n  nps { locales: [\"en\"] questions { q { type: \"text\" question: {en: {a: \"b\"}} } } }\n}\n",
 		},
 		{
 			name:   "unknown survey key",
 			path:   "chik/surveys.chik",
-			source: "surveys {\n  s { type: \"text\" question: \"Q\" show_after: \"e\" bogus: 1 }\n}\n",
+			source: "surveys {\n  nps { locales: [\"en\"] bogus: 1 questions { q { type: \"text\" question: {en: \"Q\"} } } }\n}\n",
 		},
 	}
 	for _, tc := range cases {
@@ -289,7 +367,7 @@ func TestConvertAnalyticsAndSurveysStrictAndRoundTrip(t *testing.T) {
 		},
 		{
 			role: "surveys",
-			yaml: "surveys:\n  quick:\n    type: text\n    question: \"Any thoughts?\"\n    show_after: order_paid\n    once: FALSE\n",
+			yaml: "surveys:\n  quick:\n    once: FALSE\n    show_after: order_paid\n    locales: [en]\n    questions:\n      q:\n        type: text\n        question: {en: \"Any thoughts?\"}\n",
 		},
 		{
 			role: "analytics",
@@ -297,7 +375,7 @@ func TestConvertAnalyticsAndSurveysStrictAndRoundTrip(t *testing.T) {
 		},
 		{
 			role: "surveys",
-			yaml: "surveys:\n  referral_score:\n    type: score\n    question: \"How likely are you to recommend this product?\"\n    show_after: order_paid\n    labels: [\"Not likely\", \"Very likely\"]\n    share: 25\n    once: true\n    stop_after: 500\n",
+			yaml: "surveys:\n  referral_score:\n    locales: [en, fr]\n    share: 25\n    once: true\n    stop_after: 500\n    questions:\n      recommend:\n        type: score\n        question: {en: \"Recommend?\", fr: \"Recommander ?\"}\n        labels: [{en: \"No\", fr: \"Non\"}, {en: \"Yes\", fr: \"Oui\"}]\n      source:\n        type: choice\n        question: {en: \"Source?\", fr: \"Source ?\"}\n        choices:\n          - {value: \"2_10\", label: {en: \"A\", fr: \"Un\"}}\n          - {value: other, label: {en: \"Other\", fr: \"Autre\"}, other: true}\n",
 		},
 	}
 	for _, tc := range roundTrips {
@@ -341,11 +419,12 @@ func TestConvertAnalyticsAndSurveysStrictAndRoundTrip(t *testing.T) {
 		{name: "analytics from not list", role: "analytics", yaml: "events:\n  order_paid:\n    from: server\n"},
 		{name: "analytics non-mapping event", role: "analytics", yaml: "events:\n  order_paid: bad\n"},
 		{name: "surveys unknown key", role: "surveys", yaml: "surveys:\n  nps:\n    bogus: 1\n"},
-		{name: "surveys choices map", role: "surveys", yaml: "surveys:\n  nps:\n    type: choice\n    choices: {x: 1}\n"},
+		{name: "surveys old single-question key", role: "surveys", yaml: "surveys:\n  nps:\n    type: text\n    question: \"Q\"\n"},
+		{name: "surveys questions list", role: "surveys", yaml: "surveys:\n  nps:\n    locales: [en]\n    questions: [1]\n"},
 		{name: "surveys non-mapping entry", role: "surveys", yaml: "surveys:\n  nps: [1, 2]\n"},
-		{name: "surveys null show_after", role: "surveys", yaml: "surveys:\n  nps:\n    type: text\n    show_after:\n"},
+		{name: "surveys null show_after", role: "surveys", yaml: "surveys:\n  nps:\n    show_after:\n"},
 		{name: "surveys empty missing required", role: "surveys", yaml: "surveys:\n  nps: {}\n"},
-		{name: "surveys choice missing choices", role: "surveys", yaml: "surveys:\n  nps:\n    type: choice\n    question: \"Q\"\n    show_after: order_paid\n"},
+		{name: "surveys choice missing choices", role: "surveys", yaml: "surveys:\n  nps:\n    locales: [en]\n    questions:\n      q:\n        type: choice\n        question: {en: \"Q\"}\n"},
 		{name: "analytics event missing from", role: "analytics", yaml: "events:\n  order_paid: {}\n"},
 		{name: "streams duplicate retention_days", role: "streams", yaml: "streams:\n  orders:\n    retention_days: 9\n    retention_days: 10\n    fields:\n      order_id: {type: id}\n"},
 		{name: "streams zero retention_days", role: "streams", yaml: "streams:\n  orders:\n    retention_days: 0\n    fields:\n      order_id: {type: id}\n"},
@@ -429,7 +508,7 @@ func TestUnitTextAndEditForAnalyticsAndSurveys(t *testing.T) {
 		t.Fatalf("Edit(insert collection.consent) failed: %+v\n%s", withConsent.Diagnostics, withConsent.Source)
 	}
 
-	surveysYAML := []byte("surveys:\n  referral_score:\n    type: score\n    question: \"How likely are you to recommend this product?\"\n    show_after: order_paid\n")
+	surveysYAML := []byte("surveys:\n  referral_score:\n    show_after: order_paid\n    locales: [en]\n    questions:\n      q:\n        type: text\n        question: {en: \"Any thoughts?\"}\n")
 	sUnits, diags := UnitText("surveys", surveysYAML, []string{"surveys.referral_score", "surveys"})
 	if len(diags) != 0 {
 		t.Fatalf("UnitText(surveys) diagnostics: %+v", diags)
@@ -439,7 +518,7 @@ func TestUnitTextAndEditForAnalyticsAndSurveys(t *testing.T) {
 	}
 
 	// Insert a second survey using Edit.
-	newSurveyYAML := []byte("surveys:\n  csat:\n    type: text\n    question: \"Any feedback?\"\n    show_after: order_paid\n")
+	newSurveyYAML := []byte("surveys:\n  csat:\n    locales: [en]\n    questions:\n      q:\n        type: text\n        question: {en: \"Any thoughts?\"}\n")
 	newSurveyUnits, diags := UnitText("surveys", newSurveyYAML, []string{"surveys.csat"})
 	if len(diags) != 0 || newSurveyUnits["surveys.csat"] == "" {
 		t.Fatalf("UnitText(new survey) failed: %+v %+v", newSurveyUnits, diags)
