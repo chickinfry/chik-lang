@@ -41,10 +41,17 @@ type typeBudget struct {
 	limit int
 }
 
-// charge accounts one expanded field whose name or default is length
-// characters long.
+// charge accounts one expanded field whose name is length characters long.
 func (b *typeBudget) charge(length int) error {
-	b.used += 1 + max(0, length-fieldCharsPerField)/fieldCharsPerField
+	b.used += 1
+	return b.chargeText(length)
+}
+
+// chargeText accounts text of length characters written for a field that is
+// already counted, such as its default: only the length past the first
+// fieldCharsPerField characters counts, so a short default is free.
+func (b *typeBudget) chargeText(length int) error {
+	b.used += max(0, length-fieldCharsPerField) / fieldCharsPerField
 	if b.used > b.limit {
 		return errTypeExpansion
 	}
@@ -673,7 +680,7 @@ func fieldYAMLWithSeen(w *strings.Builder, file *File, field *Node, types map[st
 		}
 		// A default is written out at every use of its type, so a long one
 		// counts toward the limit like a long field name.
-		if err := budget.charge(len(literal)); err != nil {
+		if err := budget.chargeText(len(literal)); err != nil {
 			return err
 		}
 		w.WriteString(", default: ")

@@ -218,13 +218,18 @@ func TestParseAndFormatIgnoreTypeExpansion(t *testing.T) {
 
 // bigOperations returns count operations whose input is a record of fields
 // fields. With named, one declared type holds the record and every operation
-// names it. Without, every operation writes the record out itself.
-func bigOperations(count, fields int, named bool) string {
+// names it. Without, every operation writes the record out itself. With
+// defaults, every field also has a short default.
+func bigOperations(count, fields int, named, defaults bool) string {
 	var b strings.Builder
 	var record strings.Builder
 	record.WriteString("{")
 	for i := 0; i < fields; i++ {
-		fmt.Fprintf(&record, " f%d: string,", i)
+		if defaults {
+			fmt.Fprintf(&record, " f%d: string optional = \"set\",", i)
+		} else {
+			fmt.Fprintf(&record, " f%d: string,", i)
+		}
 	}
 	record.WriteString(" }")
 	if named {
@@ -245,19 +250,22 @@ func bigOperations(count, fields int, named bool) string {
 // A large project puts every operation of a service in one file and reaches
 // the limit without reusing a type inside another: a thousand operations that
 // each take a record of a hundred fields are 101000 fields. Both ways of
-// writing it must render. Both cases finish in a few seconds together, most
-// of it in the second, whose source is 1.3 MB.
+// writing it must render, and so does the same file with a short default on
+// every field, which must stay at one field each. All cases finish in a few
+// seconds together, most of it in the unnamed one, whose source is 1.3 MB.
 func TestToYAMLRendersLargeProjects(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		named  bool
-		fields int
+		name     string
+		named    bool
+		defaults bool
+		fields   int
 	}{
-		{"one named type used by many operations", true, 101000},
-		{"unnamed records in many operations", false, 101000},
+		{"one named type used by many operations", true, false, 101000},
+		{"unnamed records in many operations", false, false, 101000},
+		{"every field has a short default", true, true, 101000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := bigOperations(1000, 100, tc.named)
+			source := bigOperations(1000, 100, tc.named, tc.defaults)
 			file := parseClean(t, source)
 			start := time.Now()
 			data, err := ToYAML(file)
@@ -267,7 +275,7 @@ func TestToYAMLRendersLargeProjects(t *testing.T) {
 			if err != nil {
 				t.Fatalf("a large ordinary file was refused: %v", err)
 			}
-			if got := strings.Count(string(data), "{type: string}"); got != tc.fields {
+			if got := strings.Count(string(data), "{type: string"); got != tc.fields {
 				t.Errorf("rendered %d string fields, want %d", got, tc.fields)
 			}
 		})
@@ -275,8 +283,8 @@ func TestToYAMLRendersLargeProjects(t *testing.T) {
 }
 
 // A field name or default counts one field more for each fieldCharsPerField
-// characters past the first ones, so long text written at every use of a
-// type is bounded together with the number of fields.
+// characters past the first fieldCharsPerField, so long text written at every
+// use of a type is bounded together with the number of fields.
 func TestToYAMLCountsLongFieldText(t *testing.T) {
 	long := strings.Repeat("a", 3*fieldCharsPerField)
 	var b strings.Builder
@@ -289,16 +297,38 @@ func TestToYAMLCountsLongFieldText(t *testing.T) {
 	file := parseClean(t, b.String())
 	types := declaredTypes(file)
 	operation := child(child(file.Root.Children[1], 0), 0)
-	// One field and a default that is three field lengths long once quoted:
-	// four fields per use.
-	budget := &typeBudget{limit: 15}
+	// One field, and a default two field lengths past the first once quoted:
+	// three fields per use.
+	budget := &typeBudget{limit: 9}
 	for i := 0; i < 3; i++ {
 		if _, err := fieldYAML(file, child(operation, 0), "value", types, budget); err != nil {
 			t.Fatalf("use %d must fit: %v", i+1, err)
 		}
 	}
-	if budget.used != 12 {
-		t.Fatalf("three uses charged %d, want 12", budget.used)
+	if budget.used != 9 {
+		t.Fatalf("three uses charged %d, want 9", budget.used)
+	}
+	_, err := fieldYAML(file, child(operation, 0), "value", types, budget)
+	expansionError(t, err)
+}
+
+// A short default adds nothing: the field is still one field.
+func TestToYAMLCountsAShortDefaultAsPartOfItsField(t *testing.T) {
+	source := "types {\n  Note = { text: string optional = \"set\" }\n}\n" +
+		"services {\n  s {\n    operations {\n" +
+		strings.Repeat("      op(value: Note) -> { ok: string }\n", 4) +
+		"    }\n  }\n}\n"
+	file := parseClean(t, source)
+	types := declaredTypes(file)
+	operation := child(child(file.Root.Children[1], 0), 0)
+	budget := &typeBudget{limit: 3}
+	for i := 0; i < 3; i++ {
+		if _, err := fieldYAML(file, child(operation, 0), "value", types, budget); err != nil {
+			t.Fatalf("use %d must fit: %v", i+1, err)
+		}
+	}
+	if budget.used != 3 {
+		t.Fatalf("three fields with a short default charged %d, want 3", budget.used)
 	}
 	_, err := fieldYAML(file, child(operation, 0), "value", types, budget)
 	expansionError(t, err)
