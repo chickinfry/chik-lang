@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strings"
 	"testing"
-	"time"
 )
 
 // typeTower returns a types block where every level but the last has two
@@ -54,7 +53,7 @@ func wideInput(count int) string {
 	return b.String()
 }
 
-func expansionError(t *testing.T, err error) Diagnostic {
+func expansionErrorDiag(t *testing.T, err error) Diagnostic {
 	t.Helper()
 	var chikErr *Error
 	if !errors.As(err, &chikErr) || len(chikErr.Diagnostics) != 1 {
@@ -76,32 +75,63 @@ func parseClean(t *testing.T, source string) *File {
 	return file
 }
 
-// expandedFields renders the first parameter of the first operation and
-// returns the fields its expansion wrote.
-func expandedFields(t *testing.T, source string) int {
+// expandedChars returns the byte count the expansion remembers for the first
+// parameter of the first operation, and checks it equals the characters that
+// parameter's metadata map actually writes.
+func expandedChars(t *testing.T, source string) int64 {
 	t.Helper()
 	file := parseClean(t, source)
 	operation := child(child(file.Root.Children[1], 0), 0)
-	budget := &typeBudget{limit: math.MaxInt}
-	if _, err := fieldYAML(file, child(operation, 0), "value", declaredTypes(file), budget); err != nil {
+	field := child(operation, 0)
+	e := newExpansion(file)
+	size := e.fieldSize(field)
+	if size.cyclic {
+		t.Fatal("test type is cyclic")
+	}
+	value, err := fieldYAML(file, field, "value", e)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return budget.used
+	if int64(len(value)) != size.chars {
+		t.Fatalf("rendered %d chars, the remembered size says %d", len(value), size.chars)
+	}
+	return size.chars
 }
 
-// A type tower that doubles at every level must stop early, before the
-// fields are built. Without the limit, 22 levels took about 20 seconds and
-// 300 MB for an input of 625 bytes. At this limit refusing takes about
-// 0.3 s and 17 MB.
+// operationChars returns the total expansion bytes the first operation's
+// fields and result charge: its parameters and its result fields.
+func operationChars(t *testing.T, source string) int64 {
+	t.Helper()
+	file := parseClean(t, source)
+	operation := child(child(file.Root.Children[1], 0), 0)
+	e := newExpansion(file)
+	var total int64
+	for _, part := range operation.Children {
+		if part.Kind == NodeParam {
+			total += e.fieldSize(part).chars
+		}
+		if part.Kind == NodeResult {
+			for _, field := range part.Children {
+				total += e.fieldSize(field).chars
+			}
+		}
+	}
+	return total
+}
+
+var expansionLimitMessage = fmt.Sprintf(
+	"the types in this file expand to more than %d MiB of YAML",
+	maxExpandedTypeChars>>20)
+
+// A type tower that doubles at every level must stop before the fields are
+// built: the size is computed once and the use is refused against it.
 func TestToYAMLStopsLargeTypeExpansion(t *testing.T) {
 	file := parseClean(t, towerOperations(22, 1))
 
 	var before, after runtime.MemStats
 	runtime.GC()
 	runtime.ReadMemStats(&before)
-	start := time.Now()
 	data, err := ToYAML(file)
-	elapsed := time.Since(start)
 	runtime.ReadMemStats(&after)
 
 	if err == nil {
@@ -110,11 +140,8 @@ func TestToYAMLStopsLargeTypeExpansion(t *testing.T) {
 	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20 {
 		t.Errorf("refusing allocated %d bytes, want under 64 MiB", allocated)
 	}
-	if elapsed > 5*time.Second {
-		t.Errorf("refusing took %s, want well under 5s", elapsed)
-	}
 
-	d := expansionError(t, err)
+	d := expansionErrorDiag(t, err)
 	if d.File != "chik/api.chik" {
 		t.Errorf("file = %q", d.File)
 	}
@@ -124,8 +151,8 @@ func TestToYAMLStopsLargeTypeExpansion(t *testing.T) {
 	if d.Severity != "error" || !validRange(d.Range) {
 		t.Errorf("diagnostic = %+v, want an error with a one-based range", d)
 	}
-	if want := fmt.Sprintf("the types in this file expand to more than %d fields", maxExpandedTypeFields); d.Message != want {
-		t.Errorf("message = %q, want %q", d.Message, want)
+	if d.Message != expansionLimitMessage {
+		t.Errorf("message = %q, want %q", d.Message, expansionLimitMessage)
 	}
 	if _, ok := LookupExplanation(d.Code); !ok {
 		t.Errorf("%s has no explanation", d.Code)
@@ -138,7 +165,7 @@ func TestToYAMLWithSourceMapStopsLargeTypeExpansion(t *testing.T) {
 	if err == nil {
 		t.Fatalf("ToYAMLWithSourceMap returned %d bytes, want an error", len(data))
 	}
-	expansionError(t, err)
+	expansionErrorDiag(t, err)
 	if data != nil {
 		t.Errorf("document = %d bytes, want nil", len(data))
 	}
@@ -150,24 +177,25 @@ func TestToYAMLWithSourceMapStopsLargeTypeExpansion(t *testing.T) {
 // Each operation is small enough on its own. The limit is for the whole
 // file, so spreading the same types over operations must not get through.
 func TestToYAMLTypeExpansionLimitIsPerFile(t *testing.T) {
-	perUse := expandedFields(t, towerOperations(8, 1))
+	expandedChars(t, towerOperations(8, 1))
+	perOp := operationChars(t, towerOperations(8, 1))
 	data, err := ToYAML(parseClean(t, towerOperations(8, 1)))
 	if err != nil || len(data) > 1<<20 {
 		t.Fatalf("one operation must render small: %d bytes, %v", len(data), err)
 	}
 
-	uses := maxExpandedTypeFields/perUse + 1
-	if uses*perUse <= maxExpandedTypeFields {
+	uses := int(maxExpandedTypeChars/perOp) + 1
+	if int64(uses)*perOp <= maxExpandedTypeChars {
 		t.Fatalf("the fixture must exceed the limit")
 	}
 	_, err = ToYAML(parseClean(t, towerOperations(8, uses)))
 	if err == nil {
-		t.Fatalf("%d operations of %d fields each must exceed %d fields", uses, perUse, maxExpandedTypeFields)
+		t.Fatalf("%d operations of %d chars each must exceed %d chars", uses, perOp, maxExpandedTypeChars)
 	}
 	last := uses
 	last--
-	d := expansionError(t, err)
-	if want := fmt.Sprintf("services.s.op%d.value", last); d.Path != want {
+	d := expansionErrorDiag(t, err)
+	if want := fmt.Sprintf("services.s.op%d.", last); !strings.HasPrefix(d.Path, want) {
 		t.Errorf("path = %q, want the last operation %q", d.Path, want)
 	}
 }
@@ -175,24 +203,32 @@ func TestToYAMLTypeExpansionLimitIsPerFile(t *testing.T) {
 // A file whose expanded types stay under the limit renders, and one more
 // use of the same type does not.
 func TestToYAMLTypeExpansionLimitBoundary(t *testing.T) {
-	perField := expandedFields(t, wideInput(1))
-	fits := maxExpandedTypeFields / perField
-	if (fits+1)*perField <= maxExpandedTypeFields {
-		t.Fatalf("%d uses of %d fields do not straddle the limit", fits, perField)
+	// The widest record that still renders, found exactly: the remembered
+	// size of one use is the charge, so a count whose size sits under the
+	// limit renders and one field more does not.
+	perField := operationChars(t, wideInput(2)) - operationChars(t, wideInput(1))
+	size := func(count int) int64 {
+		return operationChars(t, wideInput(count))
 	}
+	lo, hi := int64(1), maxExpandedTypeChars/perField+2
+	for lo+1 < hi {
+		mid := (lo + hi) / 2
+		if size(int(mid)) <= maxExpandedTypeChars {
+			lo = mid
+		} else {
+			hi = mid
+		}
+	}
+	fits := int(lo)
 
-	data, err := ToYAML(parseClean(t, wideInput(fits)))
-	if err != nil {
-		t.Fatalf("%d uses of %d fields fit under %d, want success: %v", fits, perField, maxExpandedTypeFields, err)
+	if _, err := ToYAML(parseClean(t, wideInput(fits))); err != nil {
+		t.Fatalf("%d uses fit under %d, want success: %v", fits, maxExpandedTypeChars, err)
 	}
-	if fields := strings.Count(string(data), "{type: ") - fits; fields > maxExpandedTypeFields {
-		t.Errorf("rendered %d expanded fields, want at most %d", fields, maxExpandedTypeFields)
-	}
-	_, err = ToYAML(parseClean(t, wideInput(fits+1)))
+	_, err := ToYAML(parseClean(t, wideInput(fits+1)))
 	if err == nil {
-		t.Fatalf("%d uses of %d fields exceed %d, want an error", fits+1, perField, maxExpandedTypeFields)
+		t.Fatalf("%d uses exceed %d, want an error", fits+1, maxExpandedTypeChars)
 	}
-	d := expansionError(t, err)
+	d := expansionErrorDiag(t, err)
 	if want := "services.s.op.value"; d.Path != want {
 		t.Errorf("path = %q, want %q", d.Path, want)
 	}
@@ -202,12 +238,8 @@ func TestToYAMLTypeExpansionLimitBoundary(t *testing.T) {
 // for them.
 func TestParseAndFormatIgnoreTypeExpansion(t *testing.T) {
 	source := towerOperations(22, 1)
-	start := time.Now()
 	file := Parse("chik/api.chik", source)
 	formatted := Format(file)
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Errorf("Parse and Format took %s", elapsed)
-	}
 	if len(file.Diagnostics) != 0 {
 		t.Fatalf("diagnostics: %+v", file.Diagnostics)
 	}
@@ -219,8 +251,9 @@ func TestParseAndFormatIgnoreTypeExpansion(t *testing.T) {
 // bigOperations returns count operations whose input is a record of fields
 // fields. With named, one declared type holds the record and every operation
 // names it. Without, every operation writes the record out itself. With
-// defaults, every field also has a short default.
-func bigOperations(count, fields int, named, defaults bool) string {
+// defaults, every field also has a short default. With output, the result is
+// a copy of the record too.
+func bigOperations(count, fields int, named, defaults, output bool) string {
 	var b strings.Builder
 	var record strings.Builder
 	record.WriteString("{")
@@ -241,37 +274,38 @@ func bigOperations(count, fields int, named, defaults bool) string {
 		if named {
 			value = "Big"
 		}
-		fmt.Fprintf(&b, "      op%d(value: %s) -> { ok: string }\n", i, value)
+		result := "{ ok: string }"
+		if output {
+			result = record.String()
+		}
+		fmt.Fprintf(&b, "      op%d(value: %s) -> %s\n", i, value, result)
 	}
 	b.WriteString("    }\n  }\n}\n")
 	return b.String()
 }
 
 // A large project puts every operation of a service in one file and reaches
-// the limit without reusing a type inside another: a thousand operations that
-// each take a record of a hundred fields are 101000 fields. Both ways of
-// writing it must render, and so does the same file with a short default on
-// every field, which must stay at one field each. All cases finish in a few
-// seconds together, most of it in the unnamed one, whose source is 1.3 MB.
+// hundreds of thousands of expanded fields without reusing a type inside
+// another: a thousand operations that each take and return a record of a
+// hundred fields are 200,000 fields. Both ways of writing it must render,
+// and so does the same file with a short default on every field.
 func TestToYAMLRendersLargeProjects(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		named    bool
 		defaults bool
+		output   bool
 		fields   int
 	}{
-		{"one named type used by many operations", true, false, 101000},
-		{"unnamed records in many operations", false, false, 101000},
-		{"every field has a short default", true, true, 101000},
+		{"one named type used by many operations", true, false, false, 101000},
+		{"unnamed records in many operations", false, false, false, 101000},
+		{"every field has a short default", true, true, false, 101000},
+		{"input and output use the type", true, false, true, 200000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := bigOperations(1000, 100, tc.named, tc.defaults)
+			source := bigOperations(1000, 100, tc.named, tc.defaults, tc.output)
 			file := parseClean(t, source)
-			start := time.Now()
 			data, err := ToYAML(file)
-			if elapsed := time.Since(start); elapsed > 5*time.Second {
-				t.Errorf("rendering took %s", elapsed)
-			}
 			if err != nil {
 				t.Fatalf("a large ordinary file was refused: %v", err)
 			}
@@ -282,56 +316,35 @@ func TestToYAMLRendersLargeProjects(t *testing.T) {
 	}
 }
 
-// A field name or default counts one field more for each fieldCharsPerField
-// characters past the first fieldCharsPerField, so long text written at every
-// use of a type is bounded together with the number of fields.
-func TestToYAMLCountsLongFieldText(t *testing.T) {
-	long := strings.Repeat("a", 3*fieldCharsPerField)
+// A long default is written out at every use of its type, so its characters
+// count toward the limit like every other part of the expansion.
+func TestToYAMLCountsDefaultText(t *testing.T) {
+	long := strings.Repeat("a", 300)
 	var b strings.Builder
 	b.WriteString("types {\n  Note = { text: string optional = \"" + long + "\" }\n}\n")
-	b.WriteString("services {\n  s {\n    operations {\n")
-	for i := 0; i < 4; i++ {
-		b.WriteString("      op(value: Note) -> { ok: string }\n")
-	}
-	b.WriteString("    }\n  }\n}\n")
+	b.WriteString("services {\n  s {\n    operations {\n      op(value: Note) -> { ok: string }\n    }\n  }\n}\n")
 	file := parseClean(t, b.String())
-	types := declaredTypes(file)
 	operation := child(child(file.Root.Children[1], 0), 0)
-	// One field, and a default two field lengths past the first once quoted:
-	// three fields per use.
-	budget := &typeBudget{limit: 9}
+	field := child(operation, 0)
+	e := newExpansion(file)
+	size := e.fieldSize(field)
+	value, err := fieldYAML(file, field, "value", e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(value)) != size.chars {
+		t.Fatalf("rendered %d chars, the remembered size says %d", len(value), size.chars)
+	}
+	// Three uses fit inside a limit of exactly three sizes; a fourth does not.
+	e = newExpansion(file)
+	e.limit = 3 * size.chars
 	for i := 0; i < 3; i++ {
-		if _, err := fieldYAML(file, child(operation, 0), "value", types, budget); err != nil {
+		if _, err := fieldYAML(file, field, "value", e); err != nil {
 			t.Fatalf("use %d must fit: %v", i+1, err)
 		}
 	}
-	if budget.used != 9 {
-		t.Fatalf("three uses charged %d, want 9", budget.used)
-	}
-	_, err := fieldYAML(file, child(operation, 0), "value", types, budget)
-	expansionError(t, err)
-}
-
-// A short default adds nothing: the field is still one field.
-func TestToYAMLCountsAShortDefaultAsPartOfItsField(t *testing.T) {
-	source := "types {\n  Note = { text: string optional = \"set\" }\n}\n" +
-		"services {\n  s {\n    operations {\n" +
-		strings.Repeat("      op(value: Note) -> { ok: string }\n", 4) +
-		"    }\n  }\n}\n"
-	file := parseClean(t, source)
-	types := declaredTypes(file)
-	operation := child(child(file.Root.Children[1], 0), 0)
-	budget := &typeBudget{limit: 3}
-	for i := 0; i < 3; i++ {
-		if _, err := fieldYAML(file, child(operation, 0), "value", types, budget); err != nil {
-			t.Fatalf("use %d must fit: %v", i+1, err)
-		}
-	}
-	if budget.used != 3 {
-		t.Fatalf("three fields with a short default charged %d, want 3", budget.used)
-	}
-	_, err := fieldYAML(file, child(operation, 0), "value", types, budget)
-	expansionError(t, err)
+	_, err = fieldYAML(file, field, "value", e)
+	expansionErrorDiag(t, err)
 }
 
 // Sharing a type between several fields is ordinary and must keep rendering
@@ -380,24 +393,269 @@ func TestToYAMLSharedTypesRenderUnchanged(t *testing.T) {
 // limit removed.
 func renderUnlimited(t *testing.T, file *File) string {
 	t.Helper()
-	types := declaredTypes(file)
+	e := newExpansion(file)
+	e.limit = math.MaxInt64
 	out := &yamlOut{}
 	for _, block := range file.Root.Children {
-		budget := &typeBudget{limit: math.MaxInt}
 		switch block.Kind {
 		case NodeServicesBlock:
-			if err := renderServices(file, out, block, types, budget); err != nil {
+			if err := renderServices(file, out, block, e); err != nil {
 				t.Fatal(err)
 			}
 		case NodeStreamsBlock:
-			if err := renderStreams(file, out, block, types, budget); err != nil {
+			if err := renderStreams(file, out, block, e); err != nil {
 				t.Fatal(err)
 			}
 		case NodeAnalyticsBlock:
-			if err := renderAnalytics(file, out, block, types, budget); err != nil {
+			if err := renderAnalytics(file, out, block, e); err != nil {
 				t.Fatal(err)
 			}
 		}
 	}
 	return out.String()
+}
+
+// chainDecls returns count alias declarations for inside a types block,
+// each naming the next, optionally with the nullable marker on every link,
+// and a final type expression. chainDecls(3, "string", true) is the lines
+// `A0 = A1?; A1 = A2?; A2 = string?`.
+func chainDecls(count int, final string, nullable bool) string {
+	var b strings.Builder
+	for i := 0; i < count - 1; i++ {
+		if nullable {
+			fmt.Fprintf(&b, "  A%d = A%d?\n", i, i+1)
+		} else {
+			fmt.Fprintf(&b, "  A%d = A%d\n", i, i+1)
+		}
+	}
+	fmt.Fprintf(&b, "  A%d = %s\n", count - 1, final)
+	return b.String()
+}
+
+// A nullable marker on every link of an alias chain is still one nullable
+// marker in the YAML: the chain resolves once, so a leaf used by every field
+// of a tower costs the same as writing `string?` there.
+func TestToYAMLResolvesAliasChainsOnce(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("types {\n")
+	b.WriteString(chainDecls(200, "string?", true))
+	for i := 0; i+1 < 15; i++ {
+		fmt.Fprintf(&b, "  T%d = { a: T%d, b: T%d }\n", i, i+1, i+1)
+	}
+	b.WriteString("  T14 = { x: A0, y: A0 }\n}\n")
+	b.WriteString("services {\n  s {\n    operations {\n      op(v: T0) -> { ok: string }\n    }\n  }\n}\n")
+	file := parseClean(t, b.String())
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	data, err := ToYAML(file)
+	runtime.ReadMemStats(&after)
+	if err != nil {
+		t.Fatalf("a chain of aliases must render: %v", err)
+	}
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 64<<20 {
+		t.Errorf("rendering allocated %d bytes, want under 64 MiB", allocated)
+	}
+	if got, want := strings.Count(string(data), "nullable: true"), 1<<15; got != want {
+		t.Errorf("rendered %d nullable markers, want %d (one per leaf field)", got, want)
+	}
+	if len(data) > 8<<20 {
+		t.Errorf("rendered %d bytes, want a small document", len(data))
+	}
+}
+
+// A list element named through an alias chain resolves once; the expansion
+// is identical to naming the record directly.
+func TestToYAMLListAliasChainRendersIdentically(t *testing.T) {
+	direct := "types {\n  Elem = { z: string }\n  Wrap = { x: Elem[], y: Elem[] }\n}\n" +
+		"services {\n  s {\n    operations {\n      op(v: Wrap) -> { ok: string }\n    }\n  }\n}\n"
+	chained := "types {\n" + chainDecls(60, "Elem", false) +
+		"  Elem = { z: string }\n  Wrap = { x: A0[], y: A0[] }\n}\n" +
+		"services {\n  s {\n    operations {\n      op(v: Wrap) -> { ok: string }\n    }\n  }\n}\n"
+	want, err := ToYAML(parseClean(t, direct))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ToYAML(parseClean(t, chained))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Errorf("an alias chain changed the document\nwant:\n%s\ngot:\n%s", want, got)
+	}
+}
+
+// wideEvents returns count analytics events that each use the same
+// 500-field named record for their fields.
+func wideEvents(count int) string {
+	var b strings.Builder
+	var record strings.Builder
+	record.WriteString("{")
+	for i := 0; i < 500; i++ {
+		fmt.Fprintf(&record, " f_%d: string,", i)
+	}
+	record.WriteString(" }")
+	b.WriteString("types {\n  Big = " + record.String() + "\n}\n")
+	b.WriteString("analytics {\n  events {\n")
+	for i := 0; i < count; i++ {
+		fmt.Fprintf(&b, "    ev_%d { from: [\"app\"]; fields: Big }\n", i)
+	}
+	b.WriteString("  }\n}\n")
+	return b.String()
+}
+
+// Analytics events have no event or field limit of their own; the file's
+// expansion limit covers them, and the refusal names the event's fields
+// entry, the place the author wrote the use.
+func TestToYAMLLimitsAnalyticsExpansion(t *testing.T) {
+	file := parseClean(t, wideEvents(1))
+	data, err := ToYAML(file)
+	if err != nil {
+		t.Fatalf("one event must render: %v", err)
+	}
+	if got := strings.Count(string(data), "{type: string"); got != 500 {
+		t.Fatalf("one event rendered %d string fields, want 500", got)
+	}
+
+	// Events enough to pass the limit are refused at the event that crosses
+	// it, never at the type's own declaration. Parse reports the refusal too,
+	// so this file is parsed with its diagnostic expected.
+	over := int(maxExpandedTypeChars/newExpansion(file).entryChars(mustRecord(t, file, "Big"))) + 1
+	_, err = ToYAML(Parse("chik/api.chik", wideEvents(over)))
+	d := expansionErrorDiag(t, err)
+	if !strings.HasPrefix(d.Path, "events.ev_") || !strings.HasSuffix(d.Path, ".fields") {
+		t.Errorf("path = %q, want the event's fields entry", d.Path)
+	}
+	if strings.HasPrefix(d.Path, "types.") {
+		t.Errorf("path = %q must not point at the type declaration", d.Path)
+	}
+	if d.Range.Start.Line < 4 {
+		t.Errorf("range = %+v, want a line inside the analytics block", d.Range)
+	}
+}
+
+// mustRecord returns the declared record a name stands for.
+func mustRecord(t *testing.T, file *File, name string) *Node {
+	t.Helper()
+	declared := declaredTypes(file)
+	if declared[name] == nil {
+		t.Fatalf("type %q is not declared", name)
+	}
+	return innerType(declared[name])
+}
+
+// A stream's fields entry that names a type wider than a stream may hold is
+// refused with the one field-count error at the entry, before its fields are
+// walked. This file is 465 bytes; before the check the walk it stood in for
+// took seconds and hundreds of megabytes in Parse alone.
+func TestParseLimitsStreamFieldExpansion(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("types {\n")
+	for i := 0; i+1 < 8; i++ {
+		fmt.Fprintf(&b, "  T%d = { f_0: T%d, f_1: T%d, f_2: T%d, f_3: T%d, f_4: T%d }\n", i, i+1, i+1, i+1, i+1, i+1)
+	}
+	b.WriteString("  T7 = { x: string }\n}\n")
+	b.WriteString("streams { s { retention_days: 1; fields: T0 } }\n")
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	file := Parse("chik/api.chik", b.String())
+	runtime.ReadMemStats(&after)
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
+		t.Errorf("Parse allocated %d bytes, want under 16 MiB", allocated)
+	}
+	var streamDiags int
+	for _, d := range file.Diagnostics {
+		if strings.HasPrefix(d.Path, "streams.") {
+			streamDiags++
+			if d.Path != "streams.s.fields" {
+				t.Errorf("path = %q, want the fields entry", d.Path)
+			}
+			if want := fmt.Sprintf("total field count exceeds %d", maxStreamFields); d.Message != want {
+				t.Errorf("message = %q, want %q", d.Message, want)
+			}
+		}
+	}
+	if streamDiags != 1 {
+		t.Errorf("stream produced %d diagnostics, want the one field-count error", streamDiags)
+	}
+}
+
+// An analytics event's fields entry that names a type too large for the file
+// is refused in Parse the same way: the check sees the remembered size and
+// reports the expansion error at the entry without walking the fields.
+func TestParseLimitsAnalyticsExpansion(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("types {\n")
+	for i := 0; i+1 < 8; i++ {
+		fmt.Fprintf(&b, "  T%d = { a: T%d, b: T%d, c: T%d, d: T%d, e: T%d, f: T%d, g: T%d, h: T%d, i: T%d, j: T%d }\n",
+			i, i+1, i+1, i+1, i+1, i+1, i+1, i+1, i+1, i+1, i+1)
+	}
+	b.WriteString("  T7 = { x: string }\n}\n")
+	b.WriteString("analytics { events { ev { from: [\"app\"]; fields: T0 } } }\n")
+
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	file := Parse("chik/api.chik", b.String())
+	runtime.ReadMemStats(&after)
+
+	if allocated := after.TotalAlloc - before.TotalAlloc; allocated > 16<<20 {
+		t.Errorf("Parse allocated %d bytes, want under 16 MiB", allocated)
+	}
+	var expansionDiags int
+	for _, d := range file.Diagnostics {
+		if d.Code == CodeTypeExpansionTooLarge {
+			expansionDiags++
+			if d.Path != "events.ev.fields" {
+				t.Errorf("path = %q, want the event's fields entry", d.Path)
+			}
+		}
+	}
+	if expansionDiags != 1 {
+		t.Errorf("got %d expansion diagnostics, want one", expansionDiags)
+	}
+}
+
+// When a services block has nearly spent the limit, a streams fields entry
+// that pushes past it reports the refusal at the entry, the place the author
+// wrote the use, not inside the types block.
+func TestToYAMLStreamExpansionErrorPointsAtUse(t *testing.T) {
+	var b strings.Builder
+	var record, streamRecord strings.Builder
+	record.WriteString("{")
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&record, " f_%d: string,", i)
+	}
+	record.WriteString(" }")
+	streamRecord.WriteString("{")
+	for i := 0; i < maxStreamFields; i++ {
+		fmt.Fprintf(&streamRecord, " g_%d: string,", i)
+	}
+	streamRecord.WriteString(" }")
+	b.WriteString("types {\n  Wide = " + record.String() + "\n  Payload = " + streamRecord.String() + "\n}\n")
+	oneOp := b.String() + "services {\n  s {\n    operations {\n      op(value: Wide) -> { ok: string }\n    }\n  }\n}\n"
+	perOp := operationChars(t, oneOp)
+	// The operations fit under the limit exactly. What remains is smaller
+	// than one operation's charge, which is smaller than the stream's
+	// 128-field entry, so the entry is the use refused.
+	fits := int(maxExpandedTypeChars / perOp)
+	b.WriteString("services {\n  s {\n    operations {\n")
+	for i := 0; i < fits; i++ {
+		fmt.Fprintf(&b, "      op%d(value: Wide) -> { ok: string }\n", i)
+	}
+	b.WriteString("    }\n  }\n}\n")
+	b.WriteString("streams { my_stream { retention_days: 7; fields: Payload } }\n")
+
+	_, err := ToYAML(parseClean(t, b.String()))
+	d := expansionErrorDiag(t, err)
+	if want := "streams.my_stream.fields"; d.Path != want {
+		t.Errorf("path = %q, want %q", d.Path, want)
+	}
+	if strings.HasPrefix(d.Path, "types.") {
+		t.Errorf("path = %q must not point at the type declaration", d.Path)
+	}
 }

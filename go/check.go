@@ -24,9 +24,9 @@ func Check(file *File) []Diagnostic {
 	c.names()
 	c.types()
 	c.capabilities()
-	types := declaredTypes(c.file)
-	c.diags = append(c.diags, checkStreams(c.file, types, false)...)
-	c.diags = append(c.diags, checkAnalytics(c.file, types, false)...)
+	e := newExpansion(c.file)
+	c.diags = append(c.diags, checkStreams(c.file, e, false)...)
+	c.diags = append(c.diags, checkAnalytics(c.file, e, false)...)
 	c.diags = append(c.diags, checkSurveys(c.file)...)
 	c.diags = append(c.diags, checkSchemaDatabases(c.file)...)
 	c.diags = append(c.diags, checkEnums(c.file)...)
@@ -696,7 +696,7 @@ func resolveRecordTypeStatusWithSeen(node *Node, types map[string]*Node, prior m
 // source of stream declaration rules. Check calls it during Parse (so the LSP
 // and chik check surface diagnostics with .chik source spans), and ToYAML calls
 // it before rendering so invalid streams can never render to YAML.
-func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnostic {
+func checkStreams(file *File, e *expansion, forRender bool) []Diagnostic {
 	var diags []Diagnostic
 	report := func(code, path string, at Range, message string) {
 		diags = append(diags, Diagnostic{
@@ -812,7 +812,7 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 				report(CodeExpectedName, stream.Path+".fields", stream.NameRange, "fields is required")
 				continue
 			}
-			record, status := resolveRecordTypeStatus(fullType(fieldsEntry), types)
+			record, status := resolveRecordTypeStatus(fullType(fieldsEntry), e.types)
 			switch status {
 			case recordUnknownType:
 				if forRender {
@@ -832,9 +832,31 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 				report(CodeEmptyRecord, fieldsEntry.Path, fieldsEntry.Range, "fields must be a non-empty record type")
 				continue
 			}
-			totalFields := 0
-			visiting := map[*Node]bool{record: true}
-			checkStreamRecordFields(file, types, record, fieldsEntry.Path, 1, true, &totalFields, visiting, forRender, &diags)
+			// The expansion's size is remembered, so a use too wide for a
+			// stream is refused here, once, instead of the walk counting its
+			// way past the limit a field at a time. A cyclic record has no
+			// remembered size; the walk reports the cycle itself.
+			size := e.size(record)
+			if !size.cyclic && size.fields > maxStreamFields {
+				report(CodeOutsideBeta, fieldsEntry.Path, fieldsEntry.Range, fmt.Sprintf("total field count exceeds %d", maxStreamFields))
+				continue
+			}
+			if !size.cyclic && !e.charge(e.entryChars(record)) {
+				d := expansionDiagnostic(file, fieldsEntry.Path, fieldsEntry.Range)
+				report(d.Code, d.Path, d.Range, d.Message)
+				continue
+			}
+			if size.cyclic {
+				// A cyclic record keeps the old walk: which field is the
+				// cycle depends on the path taken.
+				totalFields := 0
+				visiting := map[*Node]bool{record: true}
+				checkStreamRecordFields(file, e.types, record, fieldsEntry.Path, 1, true, &totalFields, visiting, forRender, &diags)
+				continue
+			}
+			for _, d := range e.checkRecord(file, record, forRender, true, true, 1) {
+				report(d.Code, fieldsEntry.Path+d.Path, d.Range, d.Message)
+			}
 		}
 	}
 	return diags
@@ -1032,7 +1054,7 @@ func checkStreamRecordFields(file *File, types map[string]*Node, record *Node, p
 // checkAnalytics validates every analytics block against the language's single
 // source of analytics declaration rules. Check calls it during Parse, and
 // ToYAML calls it before rendering so invalid analytics blocks never render.
-func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagnostic {
+func checkAnalytics(file *File, e *expansion, forRender bool) []Diagnostic {
 	var diags []Diagnostic
 	report := func(code, path string, at Range, message string) {
 		diags = append(diags, Diagnostic{
@@ -1126,7 +1148,7 @@ func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagno
 								dup[item] = true
 							}
 						case "fields":
-							record, status := resolveRecordTypeStatus(fullType(entry), types)
+							record, status := resolveRecordTypeStatus(fullType(entry), e.types)
 							switch status {
 							case recordUnknownType:
 								if forRender {
@@ -1146,8 +1168,24 @@ func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagno
 								report(CodeInvalidModifier, entry.Path, entry.Range, "fields must be a non-empty record type")
 								continue
 							}
-							visiting := map[*Node]bool{record: true}
-							checkAnalyticsRecordFields(file, types, record, entry.Path, 1, visiting, forRender, &diags)
+							// An event's fields share the file's expansion
+							// limit, so a type too large to render is refused
+							// here instead of walked. A cyclic record has no
+							// remembered size; the walk reports the cycle.
+							size := e.size(record)
+							if !size.cyclic && !e.charge(e.entryChars(record)) {
+								d := expansionDiagnostic(file, entry.Path, entry.Range)
+								report(d.Code, d.Path, d.Range, d.Message)
+								continue
+							}
+							if size.cyclic {
+								visiting := map[*Node]bool{record: true}
+								checkAnalyticsRecordFields(file, e.types, record, entry.Path, 1, visiting, forRender, &diags)
+								continue
+							}
+							for _, d := range e.checkRecord(file, record, forRender, false, false, 1) {
+								report(d.Code, entry.Path+d.Path, d.Range, d.Message)
+							}
 						default:
 							report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown analytics event setting "+entry.Name)
 						}
