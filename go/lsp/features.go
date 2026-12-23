@@ -90,13 +90,23 @@ func (s *server) completion(out io.Writer, message *Message) error {
 	if doc == nil {
 		return s.reply(out, message.ID, CompletionList{Items: []CompletionItem{}})
 	}
-	return s.reply(out, message.ID, CompletionList{Items: s.completionItems()})
+	return s.reply(out, message.ID, CompletionList{Items: s.completionItems(doc, params.Position)})
 }
 
-// completionItems is the label set at any position: the words the grammar
-// fixes plus every name the open files declare. A client filters by prefix, so
-// the list does not depend on the cursor beyond which document is open.
-func (s *server) completionItems() []CompletionItem {
+// completionItems returns cursor-sensitive completions: nothing inside strings
+// or comments, the single allowed database name directly inside databases, only
+// the allowed unquoted enum values at fixed-choice value positions, and the
+// built-in keywords plus open-file declarations everywhere else.
+func (s *server) completionItems(doc *document, position Position) []CompletionItem {
+	if doc != nil {
+		ctx := cursorCompletion(doc.text, doc.offset(position))
+		switch ctx.kind {
+		case completionNone:
+			return []CompletionItem{}
+		case completionExact:
+			return ctx.items
+		}
+	}
 	items := builtinItems()
 	seen := map[string]bool{}
 	for _, item := range items {
@@ -141,7 +151,7 @@ func builtinItems() []CompletionItem {
 		{"services", "block"},
 		{"operations", "section"},
 		{"project", "block"},
-		{"database", "block"},
+		{"databases", "block"},
 		{"auth", "block"},
 		{"clients", "block"},
 		{"jobs", "block"},
