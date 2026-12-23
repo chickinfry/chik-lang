@@ -18,6 +18,9 @@ func TestToYAMLRejectsMalformedEntriesWithoutPanicking(t *testing.T) {
 		{"clients scalar value", "chik/clients.chik", "clients { a: web }\n"},
 		{"project storage empty value", "chik/project.chik", "project { storage: }\n"},
 		{"project storage scalar value", "chik/project.chik", "project { storage: s3 }\n"},
+		{"project capabilities empty value", "chik/project.chik", "project { capabilities: }\n"},
+		{"project capabilities comma value", "chik/project.chik", "project { capabilities: , }\n"},
+		{"project capabilities eof", "chik/project.chik", "project { capabilities:"},
 		{"cyclic alias", "chik/api.chik", "types { A = A }\nservices { s { operations { op(x: A) -> {} } } }\n"},
 		{"mutual alias cycle", "chik/api.chik", "types { A = B\n B = A }\nservices { s { operations { op(x: A) -> {} } } }\n"},
 		{"record field cycle", "chik/api.chik", "types { A = { b: B }\n B = { a: A } }\nservices { s { operations { op(x: A) -> {} } } }\n"},
@@ -65,6 +68,7 @@ func TestToYAMLRandomizedMutationsDoNotPanic(t *testing.T) {
 	seeds := []string{
 		"clients { a: }\n",
 		"project { storage: }\n",
+		"project { capabilities: { cp: control-plane } }\n",
 		"types { A = A }\nservices { s { operations { op(x: A) -> {} } } }\n",
 		"types { A = { next: B }\n B = { next: A[] } }\nservices { s { operations { op(x: A) -> { out: B } } } }\n",
 		"auth { methods: [email-password] vendor: {} }\n",
@@ -81,6 +85,45 @@ func TestToYAMLRandomizedMutationsDoNotPanic(t *testing.T) {
 			t.Fatal(err)
 		}
 		seeds = append(seeds, string(data))
+	}
+
+	// Structural mutation: clear the value after each `key:` in every seed.
+	for seedIndex, seed := range seeds {
+		for offset := 0; offset < len(seed); offset++ {
+			if seed[offset] != ':' {
+				continue
+			}
+			// Find end of value (newline, comma, semicolon, or closing brace).
+			end := offset + 1
+			for end < len(seed) && (seed[end] == ' ' || seed[end] == '\t') {
+				end++
+			}
+			depth := 0
+			for end < len(seed) {
+				ch := seed[end]
+				if ch == '{' || ch == '[' {
+					depth++
+				} else if ch == '}' || ch == ']' {
+					if depth == 0 {
+						break
+					}
+					depth--
+				} else if depth == 0 && (ch == '\n' || ch == ',' || ch == ';') {
+					break
+				}
+				end++
+			}
+			mutated := seed[:offset+1] + " " + seed[end:]
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						t.Fatalf("seed %d offset %d panicked (%v) on %q", seedIndex, offset, r, mutated)
+					}
+				}()
+				file := Parse("chik/mutated.chik", mutated)
+				_, _ = ToYAML(file)
+			}()
+		}
 	}
 
 	fragments := []string{":", "{", "}", "[", "]", "\"", "?", "=", ",", "\n", " ", "null", "A", "B", "storage:", "clients"}

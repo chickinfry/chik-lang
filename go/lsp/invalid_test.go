@@ -13,6 +13,8 @@ func TestInvalidFilesDoNotPanicOrHang(t *testing.T) {
 	}{
 		{"clients empty value", "file:///p/chik/clients.chik", "clients { a: }\n"},
 		{"project storage empty value", "file:///p/chik/project.chik", "project { storage: }\n"},
+		{"project capabilities empty value", "file:///p/chik/project.chik", "project { capabilities: }\n"},
+		{"project capabilities eof", "file:///p/chik/project.chik", "project { capabilities:"},
 		{"cyclic alias", "file:///p/chik/api.chik", "types { A = A }\nservices { s { operations { op(x: A) -> {} } } }\n"},
 		{"mutual record cycle", "file:///p/chik/api.chik", "types { A = { b: B }\n B = { a: A } }\nservices { s { operations { op(x: A) -> {} } } }\n"},
 	}
