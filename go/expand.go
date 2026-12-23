@@ -23,9 +23,9 @@ func addCapped(a, b int64) int64 {
 }
 
 // typeSize is the remembered size of one type expression's expansion: the
-// fields it writes and the bytes of the expansion text. cyclic marks a type whose expansion cannot finish.
+// bytes of the expansion text. cyclic marks a type whose expansion cannot
+// finish.
 type typeSize struct {
-	fields   int64
 	chars    int64
 	cyclic   bool
 	nullable bool
@@ -37,20 +37,16 @@ var cyclicSize = &typeSize{cyclic: true}
 
 // resolvedAlias is a declared type followed to the end of its chain of
 // references and nullable markers. node is the terminal: a record, a list, or
-// a reference to something the file does not declare. last is the declaration
-// that holds node, and nullables counts the markers on the way. page is set
-// when the chain passes a declaration named Page, which the stream and event
-// rules refuse by name; beforePage counts the markers in front of it. selfItem
-// is set when the terminal is a list whose element leads back to a name on the
-// chain, so that the list holds itself.
+// a reference to a name of the language or to something the file does not
+// declare. last is the declaration that holds node, and nullables counts the
+// markers on the way. selfItem is set when the terminal is a list whose
+// element leads back to a name on the chain, so that the list holds itself.
 type resolvedAlias struct {
-	node       *Node
-	last       string
-	nullables  int
-	cyclic     bool
-	page       bool
-	beforePage int
-	selfItem   bool
+	node      *Node
+	last      string
+	nullables int
+	cyclic    bool
+	selfItem  bool
 }
 
 // walkKey names one record as the stream or analytics check reads it. Only a
@@ -60,6 +56,13 @@ type walkKey struct {
 	record      *Node
 	stream, top bool
 	depth       int
+}
+
+// walkResult is what checking one record found: whether it may be written as
+// YAML, and how many fields it expands to.
+type walkResult struct {
+	ok     bool
+	fields int64
 }
 
 // expansion remembers, for one file, what each declared type resolves to and
@@ -73,7 +76,7 @@ type expansion struct {
 	sizes    map[*Node]*typeSize
 	named    map[string]*typeSize
 	entries  map[*Node]int64
-	walked   map[walkKey]bool
+	walked   map[walkKey]walkResult
 	runs     map[string]string
 	pending  map[string]bool
 	working  map[*Node]bool
@@ -91,7 +94,7 @@ func newExpansion(file *File) *expansion {
 		sizes:    map[*Node]*typeSize{},
 		named:    map[string]*typeSize{},
 		entries:  map[*Node]int64{},
-		walked:   map[walkKey]bool{},
+		walked:   map[walkKey]walkResult{},
 		runs:     map[string]string{},
 		pending:  map[string]bool{},
 		working:  map[*Node]bool{},
@@ -113,11 +116,11 @@ func reservedTypeName(name string) bool {
 }
 
 // resolve follows a declared type's chain of references and nullable markers
-// and remembers the answer for every name on the chain, so each link is walked
-// once however many places use the chain. A chain that comes back to a name it
-// already passed is cyclic. The checks, the sizes, and the converter all read
-// names through it and through e.types, so they cannot disagree on what one
-// stands for.
+// to the first thing that is not a declaration, and remembers the answer for
+// every name on the chain, so each link is walked once however many places use
+// the chain. A name of the language ends the chain, as it does for the stream
+// and event checks. A chain that comes back to a name it already passed is
+// cyclic.
 func (e *expansion) resolve(name string) resolvedAlias {
 	start := name
 	if r, ok := e.resolved[start]; ok {
@@ -140,7 +143,6 @@ func (e *expansion) resolve(name string) resolvedAlias {
 			end = resolvedAlias{cyclic: true}
 			for _, l := range links[first:] {
 				end.nullables += l.nullables
-				end.page = end.page || l.name == "Page"
 			}
 			for _, l := range links[first:] {
 				e.resolved[l.name] = end
@@ -157,7 +159,7 @@ func (e *expansion) resolve(name string) resolvedAlias {
 		}
 		links = append(links, current)
 		e.followed++
-		if node != nil && node.Kind == NodeTypeRef && e.types[node.Name] != nil {
+		if node != nil && node.Kind == NodeTypeRef && e.types[node.Name] != nil && !builtinName(node.Name) {
 			name = node.Name
 			continue
 		}
@@ -171,11 +173,6 @@ func (e *expansion) resolve(name string) resolvedAlias {
 	for i := len(links) - 1; i >= 0; i-- {
 		end.selfItem = end.selfItem || links[i].name == item
 		end.nullables += links[i].nullables
-		if links[i].name == "Page" {
-			end.page, end.beforePage = true, 0
-		} else if end.page {
-			end.beforePage += links[i].nullables
-		}
 		e.resolved[links[i].name] = end
 	}
 	return e.resolved[start]
@@ -207,6 +204,25 @@ func (e *expansion) plainEnd(node *Node) string {
 	return end
 }
 
+// follow is resolve for the YAML writer and its sizes. Services write a
+// declared Page like any other type, so a chain that ends at that name goes on
+// through its declaration. The stream and event checks refuse the name before
+// anything is measured or written.
+func (e *expansion) follow(name string) resolvedAlias {
+	r := e.resolve(name)
+	if !e.endsAtPage(r) {
+		return r
+	}
+	page := e.resolve("Page")
+	page.cyclic = page.cyclic || e.endsAtPage(page)
+	page.nullables += r.nullables
+	return page
+}
+
+func (e *expansion) endsAtPage(r resolvedAlias) bool {
+	return r.node != nil && r.node.Kind == NodeTypeRef && r.node.Name == "Page" && e.types["Page"] != nil
+}
+
 // holdsItself reports whether a field's type names a list whose element leads
 // back to it.
 func (e *expansion) holdsItself(node *Node) bool {
@@ -230,7 +246,7 @@ func (e *expansion) recordStatus(node *Node) (*Node, recordResolveStatus) {
 		}
 		r := e.resolve(node.Name)
 		switch {
-		case r.page, r.nullables > 0:
+		case r.nullables > 0:
 			return nil, recordNotRecord
 		case r.cyclic:
 			return nil, recordCyclicType
@@ -261,9 +277,6 @@ func (e *expansion) typedField(node *Node) (*Node, int, typeResolveStatus) {
 		return node, nullables, typeUnknown
 	}
 	r := e.resolve(node.Name)
-	if r.page {
-		return &Node{Kind: NodeTypeRef, Name: "Page"}, nullables + r.beforePage, typeResolved
-	}
 	nullables += r.nullables
 	switch {
 	case r.cyclic:
@@ -367,7 +380,6 @@ func (e *expansion) recordSize(record *Node) *typeSize {
 	m := &typeSize{chars: int64(len("{type: object, fields: {")) + 1}
 	for index, field := range record.Children {
 		fs := e.fieldSize(field)
-		m.fields = addCapped(m.fields, addCapped(1, fs.fields))
 		m.chars = addCapped(m.chars, int64(len(field.Name))+int64(len(": "))+fs.chars)
 		if index > 0 {
 			m.chars = addCapped(m.chars, int64(len(", ")))
@@ -392,7 +404,6 @@ func (e *expansion) listSize(node *Node) *typeSize {
 	}
 	body := e.size(record)
 	return &typeSize{
-		fields: body.fields,
 		chars:  addCapped(int64(len("{type: list, items: {"))+1, body.chars-int64(len("{type: object, fields: {"))-1),
 		cyclic: body.cyclic,
 	}
@@ -420,7 +431,7 @@ func (e *expansion) fieldSize(field *Node) *typeSize {
 func (e *expansion) elemRecord(node *Node) (*Node, string) {
 	name := ""
 	if node != nil && node.Kind == NodeTypeRef && e.types[node.Name] != nil {
-		r := e.resolve(node.Name)
+		r := e.follow(node.Name)
 		if r.cyclic || r.nullables > 0 {
 			return nil, ""
 		}
@@ -446,20 +457,6 @@ func (e *expansion) entryChars(record *Node) int64 {
 	}
 	e.entries[record] = total
 	return total
-}
-
-// enter reports whether a record still has to be checked at this depth. What a
-// check reports depends on the declaration and the depth it is read at, not on
-// the names in the path to it, so a record is checked once at each depth, a
-// number the nesting limit bounds, and each problem keeps the path of the first
-// use written in the source.
-func (e *expansion) enter(record *Node, stream, top bool, depth int) bool {
-	key := walkKey{record: record, stream: stream, top: top, depth: depth}
-	if e.walked[key] {
-		return false
-	}
-	e.walked[key] = true
-	return true
 }
 
 // charge adds expansion bytes to the file's running total and reports
@@ -492,7 +489,7 @@ func expansionDiagnostic(file *File, path string, at Range) Diagnostic {
 }
 
 // refusal reports the first stream or analytics use past the limit. Later uses
-// are past it too and are not walked, so one diagnostic stands for them all.
+// are past it too, so one diagnostic stands for them all.
 func (e *expansion) refusal(file *File, path string, at Range) []Diagnostic {
 	if e.refused {
 		return nil

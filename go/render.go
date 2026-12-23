@@ -724,7 +724,7 @@ func writeType(w *strings.Builder, file *File, node *Node, e *expansion) error {
 				w.WriteString(node.Name)
 				goto done
 			}
-			resolved := e.resolve(node.Name)
+			resolved := e.follow(node.Name)
 			if resolved.cyclic {
 				return cyclicTypeError(file, node, node.Name)
 			}
