@@ -19,6 +19,7 @@ type scopeFrame struct {
 	lastKey   string
 	expectVal bool
 	hasValue  bool
+	hasMain   bool
 }
 
 type completionKindResult int
@@ -34,8 +35,10 @@ type completionContext struct {
 	items []CompletionItem
 }
 
-// cursorCompletion inspects source text up to offset (without requiring a valid
-// parse tree) so completions work in incomplete files with syntax errors.
+// cursorCompletion inspects the lexer tokens, trivia, and lexical diagnostics
+// from chiklang.Parse up to offset so completion matches the parser's exact
+// lexical rules (comments, strings, invalid escapes, and newlines) even when
+// the document is incomplete.
 func cursorCompletion(source string, offset int) completionContext {
 	if offset < 0 {
 		offset = 0
@@ -44,12 +47,58 @@ func cursorCompletion(source string, offset int) completionContext {
 		offset = len(source)
 	}
 
+	file := chiklang.Parse("completion.chik", source)
+
+	// Inside a comment: offer nothing.
+	for _, t := range file.Trivia {
+		if t.Kind != chiklang.Comment {
+			continue
+		}
+		if t.Block {
+			if t.Start < offset && offset < t.End {
+				return completionContext{kind: completionNone}
+			}
+		} else if t.Start < offset && offset <= t.End {
+			return completionContext{kind: completionNone}
+		}
+	}
+
+	// Inside a closed string literal: offer nothing.
+	for _, tok := range file.Tokens {
+		if tok.Kind == chiklang.EOF {
+			break
+		}
+		if tok.Start >= offset {
+			break
+		}
+		if tok.Kind == chiklang.String && tok.Start < offset && offset < tok.End {
+			return completionContext{kind: completionNone}
+		}
+	}
+
+	// Inside an unterminated string or on the same line as an invalid escape:
+	// match go/lexer.go, which terminates the broken string at the escape/EOL.
+	cursorLine := lineAtOffset(source, offset)
+	for _, d := range file.Diagnostics {
+		switch d.Code {
+		case chiklang.CodeUnterminatedString:
+			start := posOffset(source, d.Range.Start)
+			end := posOffset(source, d.Range.End)
+			if start < offset && offset <= end {
+				return completionContext{kind: completionNone}
+			}
+		case chiklang.CodeInvalidEscape:
+			if cursorLine == d.Range.Start.Line && offset >= posOffset(source, d.Range.Start) {
+				return completionContext{kind: completionNone}
+			}
+		}
+	}
+
 	var stack []scopeFrame
 	var lastIdent string
-	var prevToken string // ":", "=", "(", "[", ",", ">", "ident", "other"
-	inString := false
-	inLineComment := false
-	inBlockComment := false
+	var prevKind string
+	var prevTok chiklang.Token
+	hasPrev := false
 
 	top := func() *scopeFrame {
 		if len(stack) == 0 {
@@ -66,148 +115,136 @@ func cursorCompletion(source string, offset int) completionContext {
 		}
 	}
 
-	markValue := func() {
-		if f := top(); f != nil && f.expectVal {
-			f.hasValue = true
+	popMatching := func(closer string) {
+		for idx := len(stack) - 1; idx >= 0; idx-- {
+			k := stack[idx].kind
+			matches := (closer == "}" && (k == scopeBlock || k == scopeRecord)) ||
+				(closer == "]" && k == scopeList) ||
+				(closer == ")" && k == scopeParen)
+			if !matches {
+				continue
+			}
+			stack = stack[:idx]
+			if f := top(); f != nil && f.expectVal {
+				f.hasValue = true
+			}
+			return
 		}
+		// Unmatched closer (e.g. an extra `]`): ignore so outer blocks stay open.
 	}
 
-	for i := 0; i < offset; i++ {
-		ch := source[i]
-		if inLineComment {
-			if ch == '\n' {
-				inLineComment = false
-				resetEntry()
-				prevToken = "other"
-				lastIdent = ""
-			}
-			continue
-		}
-		if inBlockComment {
-			if ch == '*' && i+1 < offset && source[i+1] == '/' {
-				inBlockComment = false
-				i++
-			}
-			continue
-		}
-		if inString {
-			if ch == '\\' && i+1 < offset {
-				i++
-				continue
-			}
-			if ch == '\n' {
-				inString = false
-				resetEntry()
-				prevToken = "other"
-				lastIdent = ""
-				continue
-			}
-			if ch == '"' {
-				inString = false
-				markValue()
-				prevToken = "other"
-				lastIdent = ""
-			}
-			continue
+	tokens := file.Tokens
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok.Kind == chiklang.EOF || tok.Start >= offset {
+			break
 		}
 
-		switch {
-		case ch == '/' && i+1 < offset && source[i+1] == '/':
-			inLineComment = true
-			i++
-		case ch == '/' && i+1 < offset && source[i+1] == '*':
-			inBlockComment = true
-			i++
-		case ch == '"':
-			inString = true
-		case ch == ' ' || ch == '\t' || ch == '\r':
-			// Whitespace does not change scope.
-		case ch == '\n':
+		// A new line after a completed value starts a new entry. A newline
+		// immediately after `:` (before any value) keeps expectVal active.
+		if f := top(); hasPrev && f != nil && f.kind != scopeList && f.expectVal && f.hasValue && tok.Line != prevTok.Line {
 			resetEntry()
-			if f := top(); f == nil || f.kind != scopeList {
-				prevToken = "other"
-				lastIdent = ""
+		}
+
+		switch tok.Kind {
+		case chiklang.Ident:
+			// `key:` directly inside `[` cannot be valid, so an unclosed list
+			// ended on the previous line; recover by closing it before reading key.
+			if f := top(); f != nil && f.kind == scopeList && i+1 < len(tokens) &&
+				tokens[i+1].Kind == chiklang.Punct && tokens[i+1].Text == ":" && tokens[i+1].Line == tok.Line {
+				stack = stack[:len(stack)-1]
+				if parent := top(); parent != nil {
+					parent.expectVal = false
+					parent.hasValue = false
+					parent.lastKey = ""
+				}
 			}
-		case isIdentStartByte(ch):
-			start := i
-			for i < offset && isIdentPartByte(source[i]) {
-				i++
+			if f := top(); f != nil && f.expectVal {
+				f.hasValue = true
 			}
-			word := source[start:i]
-			i-- // loop will increment
-			markValue()
-			lastIdent = word
-			prevToken = "ident"
-		case ch == ':':
-			if f := top(); f != nil && (f.kind == scopeBlock || f.kind == scopeRecord) && lastIdent != "" {
-				f.lastKey = lastIdent
-				f.expectVal = true
-				f.hasValue = false
+			lastIdent = tok.Text
+			prevKind = "ident"
+
+		case chiklang.String, chiklang.Number:
+			if f := top(); f != nil && f.expectVal {
+				f.hasValue = true
 			}
-			prevToken = ":"
-		case ch == ';' || ch == ',':
-			if f := top(); f != nil {
-				if f.kind == scopeList && ch == ',' {
+			lastIdent = ""
+			prevKind = "scalar"
+
+		case chiklang.Punct:
+			switch tok.Text {
+			case ":":
+				if f := top(); f != nil && (f.kind == scopeBlock || f.kind == scopeRecord) && lastIdent != "" {
+					f.lastKey = lastIdent
 					f.expectVal = true
 					f.hasValue = false
-				} else {
-					resetEntry()
 				}
-			}
-			prevToken = ","
-			lastIdent = ""
-		case ch == '{':
-			kind := scopeBlock
-			name := lastIdent
-			if prevToken == ":" || prevToken == "(" || prevToken == "[" || prevToken == "," || prevToken == "=" || prevToken == ">" {
-				kind = scopeRecord
-				if f := top(); f != nil && f.lastKey != "" && prevToken == ":" {
+				prevKind = ":"
+			case ";", ",":
+				if f := top(); f != nil {
+					if f.kind == scopeList && tok.Text == "," {
+						f.expectVal = true
+						f.hasValue = false
+					} else {
+						resetEntry()
+					}
+				}
+				lastIdent = ""
+				prevKind = ","
+			case "{":
+				kind := scopeBlock
+				name := lastIdent
+				if prevKind == ":" || prevKind == "(" || prevKind == "[" || prevKind == "," || prevKind == "=" || prevKind == ">" {
+					kind = scopeRecord
+					if f := top(); f != nil && f.lastKey != "" && prevKind == ":" {
+						name = f.lastKey
+					} else {
+						name = ""
+					}
+				} else if f := top(); f != nil && f.kind == scopeBlock && f.name == "databases" && name == "main" {
+					f.hasMain = true
+				}
+				stack = append(stack, scopeFrame{kind: kind, name: name})
+				lastIdent = ""
+				prevKind = "{"
+			case "[":
+				name := ""
+				if f := top(); f != nil && f.expectVal && f.lastKey != "" {
 					name = f.lastKey
-				} else {
-					name = ""
 				}
+				stack = append(stack, scopeFrame{kind: scopeList, name: name, expectVal: true})
+				lastIdent = ""
+				prevKind = "["
+			case "(":
+				stack = append(stack, scopeFrame{kind: scopeParen, name: lastIdent})
+				lastIdent = ""
+				prevKind = "("
+			case "}", "]", ")":
+				popMatching(tok.Text)
+				lastIdent = ""
+				prevKind = "closer"
+			case "-":
+				if i+1 < len(tokens) && tokens[i+1].Kind == chiklang.Punct && tokens[i+1].Text == ">" && tokens[i+1].Start == tok.End {
+					i++
+					prevTok = tokens[i]
+					hasPrev = true
+					prevKind = ">"
+					continue
+				}
+				// Hyphen inside an unquoted value (e.g. email-p) keeps expectVal active.
+				prevKind = "-"
+			case "=":
+				lastIdent = ""
+				prevKind = "="
+			default:
+				lastIdent = ""
+				prevKind = "other"
 			}
-			stack = append(stack, scopeFrame{kind: kind, name: name})
-			prevToken = "{"
-			lastIdent = ""
-		case ch == '[':
-			name := ""
-			if f := top(); f != nil && f.expectVal && f.lastKey != "" {
-				name = f.lastKey
-			}
-			stack = append(stack, scopeFrame{kind: scopeList, name: name, expectVal: true})
-			prevToken = "["
-			lastIdent = ""
-		case ch == '(':
-			stack = append(stack, scopeFrame{kind: scopeParen, name: lastIdent})
-			prevToken = "("
-			lastIdent = ""
-		case ch == '}' || ch == ']' || ch == ')':
-			if len(stack) > 0 {
-				stack = stack[:len(stack)-1]
-			}
-			markValue()
-			prevToken = "other"
-			lastIdent = ""
-		case ch == '-':
-			if i+1 < offset && source[i+1] == '>' {
-				i++
-				prevToken = ">"
-			} else {
-				// Hyphen inside an unquoted value like email-p keeps expectVal active.
-				prevToken = "other"
-			}
-		case ch == '=':
-			prevToken = "="
-			lastIdent = ""
-		default:
-			prevToken = "other"
-			lastIdent = ""
 		}
-	}
 
-	if inString || inLineComment || inBlockComment {
-		return completionContext{kind: completionNone}
+		prevTok = tok
+		hasPrev = true
 	}
 
 	f := top()
@@ -217,6 +254,9 @@ func cursorCompletion(source string, offset int) completionContext {
 
 	// Directly inside `databases { ... }` expecting a database name.
 	if f.kind == scopeBlock && f.name == "databases" && !f.expectVal && len(stack) == 1 {
+		if f.hasMain {
+			return completionContext{kind: completionNone}
+		}
 		return completionContext{
 			kind: completionExact,
 			items: []CompletionItem{
@@ -226,6 +266,15 @@ func cursorCompletion(source string, offset int) completionContext {
 	}
 
 	if f.expectVal {
+		// Suppress value completions after a finished value on the same line
+		// (e.g. `server: typescript |` or `vault: { primary: chickinfry } |`).
+		if f.kind != scopeList && f.hasValue {
+			stillTyping := hasPrev && prevTok.End == offset &&
+				(prevTok.Kind == chiklang.Ident || (prevTok.Kind == chiklang.Punct && prevTok.Text == "-"))
+			if !stillTyping {
+				return completionContext{kind: completionGeneral}
+			}
+		}
 		if key := enumKeyForScope(stack); key != "" {
 			if values, ok := chiklang.EnumValues(key); ok {
 				items := make([]CompletionItem, 0, len(values))
@@ -238,6 +287,32 @@ func cursorCompletion(source string, offset int) completionContext {
 	}
 
 	return completionContext{kind: completionGeneral}
+}
+
+func lineAtOffset(source string, offset int) int {
+	line := 1
+	for i := 0; i < offset && i < len(source); i++ {
+		if source[i] == '\n' {
+			line++
+		}
+	}
+	return line
+}
+
+func posOffset(source string, pos chiklang.Pos) int {
+	line, col := 1, 1
+	for i, r := range source {
+		if line == pos.Line && col == pos.Column {
+			return i
+		}
+		if r == '\n' {
+			line++
+			col = 1
+		} else {
+			col++
+		}
+	}
+	return len(source)
 }
 
 func enumKeyForScope(stack []scopeFrame) string {
@@ -363,12 +438,4 @@ func enumKeyForScope(stack []scopeFrame) string {
 	}
 
 	return ""
-}
-
-func isIdentStartByte(ch byte) bool {
-	return ch == '_' || ch >= 'A' && ch <= 'Z' || ch >= 'a' && ch <= 'z'
-}
-
-func isIdentPartByte(ch byte) bool {
-	return isIdentStartByte(ch) || ch >= '0' && ch <= '9'
 }

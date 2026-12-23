@@ -247,4 +247,110 @@ func TestContextualCompletion(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("review regression cases", func(t *testing.T) {
+		cases := []struct {
+			name string
+			text string
+			want []string // nil means completionGeneral (not exact/empty)
+		}{
+			{"newline after server colon", "project {\n  server:\n    |\n}\n", mustEnum("project.server")},
+			{"newline after record colon", "auth {\n  email:\n  {\n    verification: |\n  }\n}\n", mustEnum("auth.email.verification")},
+			{"newline before array", "project {\n  clients:\n    [|]\n}\n", mustEnum("project.clients")},
+			{"newline after profile colon", "databases {\n  main {\n    profile:\n      |\n  }\n}\n", mustEnum("databases.profile")},
+			{"comment after colon then newline", "project {\n  server: // comment\n    |\n}\n", mustEnum("project.server")},
+			{"unclosed bracket recovers next key auth", "auth {\n  methods: [email-password\n  signup: |\n}\n", mustEnum("auth.signup")},
+			{"unclosed bracket recovers next key project", "project {\n  clients: [go\n  server: |\n}\n", mustEnum("project.server")},
+			{"extra closing bracket does not pop outer block", "auth {\n  methods: [email-password]]\n  signup: |\n}\n", mustEnum("auth.signup")},
+			{"backslash newline ends broken string", "project {\n  name: \"foo\\\n  server: |\n}\n", mustEnum("project.server")},
+			{"completed record suppresses value completion vault", "project {\n  vault: { primary: chickinfry } |\n}\n", nil},
+			{"completed record suppresses value completion rate_limits", "auth {\n  rate_limits: { signup: { signal: email, max: 5 } | }\n}\n", nil},
+			{"completed scalar suppresses value completion server", "project {\n  server: typescript |\n}\n", nil},
+			{"databases with existing main does not suggest duplicate main", "databases {\n  main {\n    profile: postgresql\n  }\n  |\n}\n", []string{}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				offset := strings.IndexByte(tc.text, '|')
+				if offset < 0 {
+					t.Fatalf("missing cursor in %q", tc.text)
+				}
+				source := tc.text[:offset] + tc.text[offset+1:]
+				ctx := cursorCompletion(source, offset)
+				if tc.want == nil {
+					if ctx.kind != completionGeneral {
+						t.Fatalf("got kind=%d items=%+v, want completionGeneral", ctx.kind, ctx.items)
+					}
+					return
+				}
+				if len(tc.want) == 0 {
+					if ctx.kind != completionNone {
+						t.Fatalf("got kind=%d items=%+v, want completionNone", ctx.kind, ctx.items)
+					}
+					return
+				}
+				got := make([]string, 0, len(ctx.items))
+				for _, item := range ctx.items {
+					got = append(got, item.Label)
+				}
+				if ctx.kind != completionExact || !reflect.DeepEqual(got, tc.want) {
+					t.Fatalf("got kind=%d items=%v, want exact %v", ctx.kind, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("completion agrees with checker enum path at every probe site", func(t *testing.T) {
+		// Insert a bogus value probe at '|' and confirm the checker's CHK0303
+		// diagnostic path matches the enum key completion offers at '|'.
+		cases := []struct {
+			path    string
+			text    string
+			wantKey string
+		}{
+			{"chik/project.chik", "project {\n  server: |\n}\n", "project.server"},
+			{"chik/project.chik", "project {\n  server:\n    |\n}\n", "project.server"},
+			{"chik/project.chik", "project {\n  clients: [|]\n}\n", "project.clients"},
+			{"chik/project.chik", "project {\n  clients:\n    [|]\n}\n", "project.clients"},
+			{"chik/project.chik", "project {\n  storage: { assets: | }\n}\n", "project.storage"},
+			{"chik/project.chik", "project {\n  kv: { menu: | }\n}\n", "project.kv"},
+			{"chik/project.chik", "project {\n  vault: |\n}\n", "project.vault"},
+			{"chik/project.chik", "project {\n  realtime: |\n}\n", "project.realtime"},
+			{"chik/schema.chik", "databases {\n  main {\n    profile: |\n  }\n}\n", "databases.profile"},
+			{"chik/schema.chik", "databases {\n  main {\n    tables {\n      t {\n        columns { id: { type: | } }\n      }\n    }\n  }\n}\n", "databases.column.type"},
+			{"chik/schema.chik", "databases {\n  main {\n    tables {\n      t {\n        columns { id: { type: id, default: { kind: | } } }\n      }\n    }\n  }\n}\n", "databases.default.kind"},
+			{"chik/clients.chik", "clients {\n  web: { template: | }\n}\n", "clients.template"},
+			{"chik/clients.chik", "clients {\n  web: { template: typescript, api: | }\n}\n", "clients.api"},
+			{"chik/auth.chik", "auth {\n  methods: [|]\n}\n", "auth.methods"},
+			{"chik/auth.chik", "auth {\n  methods: [email-password\n  signup: |\n}\n", "auth.signup"},
+			{"chik/auth.chik", "auth {\n  email:\n  {\n    verification: |\n  }\n}\n", "auth.email.verification"},
+			{"chik/auth.chik", "auth {\n  email: { transport: | }\n}\n", "auth.email.transport"},
+			{"chik/auth.chik", "auth {\n  rate_limits: { signup: | }\n}\n", "auth.rate_limits.signup"},
+			{"chik/auth.chik", "auth {\n  rate_limits: { signup: { signal: | } }\n}\n", "auth.rate_limits.signup.signal"},
+			{"chik/analytics.chik", "analytics {\n  collection {\n    consent: |\n  }\n}\n", "analytics.collection.consent"},
+			{"chik/surveys.chik", "surveys {\n  s {\n    locales: [\"en\"]\n    questions {\n      q {\n        type: |\n        question: { en: \"Q\" }\n      }\n    }\n  }\n}\n", "surveys.question.type"},
+			{"chik/jobs.chik", "jobs {\n  j {\n    operation: \"a.b\"\n    schedule: { preset: | }\n  }\n}\n", "jobs.schedule.preset"},
+		}
+		for _, tc := range cases {
+			t.Run(tc.wantKey+"_"+tc.path, func(t *testing.T) {
+				offset := strings.IndexByte(tc.text, '|')
+				source := tc.text[:offset] + tc.text[offset+1:]
+				ctx := cursorCompletion(source, offset)
+				if ctx.kind != completionExact || len(ctx.items) == 0 || ctx.items[0].Detail != tc.wantKey {
+					t.Fatalf("completion = kind:%d items:%+v, want key %q", ctx.kind, ctx.items, tc.wantKey)
+				}
+				probed := tc.text[:offset] + "bogus_probe_value" + tc.text[offset+1:]
+				file := chiklang.Parse(tc.path, probed)
+				found := false
+				for _, d := range file.Diagnostics {
+					if d.Code == chiklang.CodeInvalidModifier && strings.Contains(d.Message, "bogus_probe_value") {
+						found = true
+						break
+					}
+				}
+				if !found {
+					t.Fatalf("checker did not reject bogus probe with CHK0303 for %s: %+v", tc.wantKey, file.Diagnostics)
+				}
+			})
+		}
+	})
 }
