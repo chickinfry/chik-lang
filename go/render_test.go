@@ -194,7 +194,7 @@ func TestProjectRendersNamedAIConnection(t *testing.T) {
 	source := `project {
   name: "demo"
   ai: { primary: { provider: "gateway", snapshot: "chik/ai/model\udb40\udc01.json" } }
-  capabilities: { control_plane: "platform/control-plane" }
+  capabilities: { control_plane: control-plane }
 }`
 	file := Parse("chik/project.chik", source)
 	if len(file.Diagnostics) != 0 {
@@ -220,8 +220,8 @@ func TestProjectRendersNamedAIConnection(t *testing.T) {
 
 func TestProjectConvertPreservesMappingComments(t *testing.T) {
 	for _, declaration := range []string{
-		"capabilities: {control_plane: platform/control-plane} # Whole mapping.\n",
-		"capabilities: # Whole mapping.\n  control_plane: platform/control-plane\n",
+		"capabilities: {control_plane: control-plane} # Whole mapping.\n",
+		"capabilities: # Whole mapping.\n  control_plane: control-plane\n",
 		"ai:\n  primary: {provider: gateway, snapshot: chik/ai/primary.json} # Whole mapping.\n",
 	} {
 		source, diagnostics := Convert("project", []byte("project: {name: demo}\n"+declaration))
@@ -593,7 +593,7 @@ func TestTypesOnlyFileRendersNothing(t *testing.T) {
 // documents reaching the compiler. The retired extensions list is not an
 // equivalent: it has no author handle, and the compiler no longer reads it.
 func TestCapabilitiesConvertToTheProjectKey(t *testing.T) {
-	source := "project {\n  name: \"acme\"\n  server: typescript\n  capabilities: { control_plane: \"platform/control-plane\" }\n}\n"
+	source := "project {\n  name: \"acme\"\n  server: typescript\n  capabilities: { control_plane: control-plane }\n}\n"
 	file := Parse("chik/project.chik", source)
 	if len(file.Diagnostics) != 0 {
 		t.Fatalf("diagnostics: %+v", file.Diagnostics)
@@ -602,7 +602,7 @@ func TestCapabilitiesConvertToTheProjectKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), "capabilities:\n  control_plane: \"platform/control-plane\"\n") {
+	if !strings.Contains(string(data), "capabilities:\n  control_plane: \"control-plane\"\n") {
 		t.Fatalf("converted YAML lacks the capability map:\n%s", data)
 	}
 	if strings.Contains(string(data), "extensions:") {
@@ -619,7 +619,7 @@ func TestCapabilitiesConvertToTheProjectKey(t *testing.T) {
 // TestDuplicateCapabilityPointsAtTheSource keeps a duplicate from reaching the
 // YAML decoder, which would report a line the .chik file does not have.
 func TestDuplicateCapabilityPointsAtTheSource(t *testing.T) {
-	source := "project {\n  name: \"acme\"\n  capabilities: { control_plane: \"platform/control-plane\", control_plane: \"platform/control-plane\" }\n}\n"
+	source := "project {\n  name: \"acme\"\n  capabilities: { control_plane: control-plane, control_plane: control-plane }\n}\n"
 	file := Parse("chik/project.chik", source)
 	_, err := ToYAML(file)
 	if err == nil {
@@ -633,7 +633,7 @@ func TestDuplicateCapabilityPointsAtTheSource(t *testing.T) {
 // TestCapabilitiesMustBeANamedMap keeps a list from being read as a map. The
 // name is the author's handle, and a list has none.
 func TestCapabilitiesMustBeANamedMap(t *testing.T) {
-	source := "project {\n  name: \"acme\"\n  capabilities: [\"platform/control-plane\"]\n}\n"
+	source := "project {\n  name: \"acme\"\n  capabilities: [control-plane]\n}\n"
 	file := Parse("chik/project.chik", source)
 	_, err := ToYAML(file)
 	if err == nil || !strings.Contains(err.Error(), "name-keyed map") {

@@ -395,6 +395,12 @@ func checkEnums(file *File) []Diagnostic {
 					}
 				case "realtime":
 					add(checkEnumValue("project.realtime", "realtime", path, value))
+				case "capabilities":
+					if value != nil && value.Kind == NodeTypeRecord && value.Name == "" {
+						for _, pair := range value.Children {
+							add(checkEnumValue("project.capabilities", "capabilities", path+"."+pair.Name, child(pair, 0)))
+						}
+					}
 				}
 			}
 		case NodeClientsBlock:

@@ -77,11 +77,18 @@ events:
 	if len(diagnostics) != 0 {
 		t.Fatalf("extensions refused: %+v", diagnostics)
 	}
-	if !strings.Contains(fragment, "capabilities:") || !strings.Contains(fragment, "control_plane") {
+	if !strings.Contains(fragment, "capabilities:") || !strings.Contains(fragment, "control_plane: control-plane") {
 		t.Fatalf("extensions fragment = %q", fragment)
+	}
+	if strings.Contains(fragment, "platform/control-plane") {
+		t.Fatalf("extensions fragment kept the old value: %q", fragment)
 	}
 	if strings.Contains(fragment, "extension") {
 		t.Fatalf("the key must not use the retired word: %q", fragment)
+	}
+	newFragment, diagnostics := ConvertExtensions([]byte("extensions:\n  - id: control-plane\n"))
+	if len(diagnostics) != 0 || newFragment != "  capabilities: { control_plane: control-plane }\n" {
+		t.Fatalf("ConvertExtensions(control-plane) = %q, %+v", newFragment, diagnostics)
 	}
 
 	for role, source := range cases {

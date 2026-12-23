@@ -66,7 +66,7 @@ func TestRoleExamplesParse(t *testing.T) {
 		"project with capabilities": `project {
   name: "acme";
   server: typescript;
-  capabilities: { control_plane: "platform/control-plane" };
+  capabilities: { control_plane: control-plane };
 }
 `,
 	}

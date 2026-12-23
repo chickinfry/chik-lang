@@ -232,7 +232,7 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 		}
 		fmt.Fprintf(&out, "  web_push: %t\n", value)
 	}
-	if diagnostic := writeProjectEntry(&out, top["capabilities"], "", "  ", false); diagnostic != nil {
+	if diagnostic := writeProjectEntry(&out, top["capabilities"], "", "  ", true); diagnostic != nil {
 		return "", []Diagnostic{*diagnostic}
 	}
 	out.WriteString("}\n")
@@ -649,7 +649,10 @@ func convertExtensions(mapping *yaml.Node) (string, []Diagnostic) {
 	for _, item := range extensions.Content {
 		id, _ := scalar(fields(item)["id"])
 		name := capabilityName(id)
-		entries = append(entries, fmt.Sprintf("%s: %q", name, id))
+		if id == "platform/control-plane" {
+			id = "control-plane"
+		}
+		entries = append(entries, fmt.Sprintf("%s: %s", name, id))
 	}
 	return "  capabilities: { " + strings.Join(entries, ", ") + " }\n", nil
 }
@@ -657,7 +660,7 @@ func convertExtensions(mapping *yaml.Node) (string, []Diagnostic) {
 // capabilityName is the author-facing key for a capability identifier.
 func capabilityName(id string) string {
 	switch id {
-	case "platform/control-plane":
+	case "platform/control-plane", "control-plane":
 		return "control_plane"
 	}
 	return strings.NewReplacer("/", "_", "-", "_").Replace(id)

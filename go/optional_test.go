@@ -105,7 +105,7 @@ func TestFieldNamedOptionalStaysAField(t *testing.T) {
 // TestDuplicateCapabilityNameIsRejected covers the name-keyed map rule: the key
 // names a capability, so two entries with one key would hide a selection.
 func TestDuplicateCapabilityNameIsRejected(t *testing.T) {
-	file := Parse("chik/project.chik", "project {\n  name: \"a\"\n  capabilities: { control_plane: \"x\", control_plane: \"y\" }\n}\n")
+	file := Parse("chik/project.chik", "project {\n  name: \"a\"\n  capabilities: { control_plane: control-plane, control_plane: control-plane }\n}\n")
 	if len(file.Diagnostics) != 1 || file.Diagnostics[0].Code != CodeDuplicateName {
 		t.Fatalf("diagnostics = %+v, want one %s", file.Diagnostics, CodeDuplicateName)
 	}
