@@ -276,12 +276,12 @@ func isReservedStreamIdent(name string) bool {
 // isReservedTableName reports whether generated code already uses the name on
 // a database handle, so a table of that name cannot be addressed.
 func isReservedTableName(name string) bool {
-	return name == "default" || name == "transaction"
+	return name == "transaction"
 }
 
 // checkSchemaTables rejects table names that generated code reserves. The
-// database handle exposes "transaction" as a method and "default" as the name
-// of the default database.
+// database handle exposes "transaction" as the method that runs several
+// writes as one unit.
 func checkSchemaTables(file *File) []Diagnostic {
 	var diags []Diagnostic
 	for _, block := range file.Root.Children {
