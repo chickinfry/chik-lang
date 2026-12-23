@@ -89,6 +89,88 @@ func enumValue(node *Node) (string, bool) {
 	return node.Name, true
 }
 
+const (
+	legacyControlPlaneValue = "platform/control-plane"
+	controlPlaneValue       = "control-plane"
+)
+
+// isBareEnumSyntax reports whether s can be written unquoted as an enum value
+// (an identifier, optionally joined with adjacent hyphens).
+func isBareEnumSyntax(s string) bool {
+	if s == "" || s[len(s)-len("-")] == '-' {
+		return false
+	}
+	for i, r := range s {
+		if i == 0 {
+			if !isIdentStart(r) {
+				return false
+			}
+		} else if !isIdentPart(r) && r != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+// checkCapabilityValue validates a capabilities map value. The retired
+// platform/control-plane name gets a direct migration diagnostic in both its
+// quoted form and its unquoted form without adding '/' to the grammar or
+// exposing control-plane for unrelated unknown values.
+func checkCapabilityValue(path string, node *Node, tokens []Token) *Diagnostic {
+	if quoted, ok := stringValue(node); ok && quoted == legacyControlPlaneValue {
+		return &Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: node.Range,
+			Message: fmt.Sprintf("capabilities value %q has been renamed; write %s without quotes", legacyControlPlaneValue, controlPlaneValue),
+			Help:    fmt.Sprintf("replace %q with %s", legacyControlPlaneValue, controlPlaneValue),
+		}
+	}
+	if legacyRange, ok := legacyUnquotedCapabilityRange(node, tokens); ok {
+		return &Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: legacyRange,
+			Message: fmt.Sprintf("capabilities value %q has been renamed; write %s without quotes", legacyControlPlaneValue, controlPlaneValue),
+			Help:    fmt.Sprintf("replace %s with %s", legacyControlPlaneValue, controlPlaneValue),
+		}
+	}
+	return checkEnumValue("project.capabilities", "capabilities", path, node)
+}
+
+func legacyUnquotedCapabilityRange(node *Node, tokens []Token) (Range, bool) {
+	if node == nil || node.Kind != NodeTypeRef || len(node.Tokens) != 1 {
+		return Range{}, false
+	}
+	first := node.Tokens[0]
+	if first.Kind != Ident || first.Text != "platform" {
+		return Range{}, false
+	}
+	want := []struct {
+		kind Kind
+		text string
+	}{
+		{Punct, "/"},
+		{Ident, "control"},
+		{Punct, "-"},
+		{Ident, "plane"},
+	}
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i].Start != first.Start || tokens[i].End != first.End {
+			continue
+		}
+		if i+len(want) >= len(tokens) {
+			return Range{}, false
+		}
+		prev := first
+		for j, w := range want {
+			tok := tokens[i+1+j]
+			if tok.Kind != w.kind || tok.Text != w.text || tok.Start != prev.End {
+				return Range{}, false
+			}
+			prev = tok
+		}
+		return nodeRange(first, prev), true
+	}
+	return Range{}, false
+}
+
 // checkEnumValue validates a single fixed-choice declaration value and returns
 // a diagnostic whose message shows the unquoted form when quotes are used.
 func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
@@ -106,10 +188,13 @@ func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
 			help = fmt.Sprintf("remove the double quotes around %s", quoted)
 		case len(values) == 0:
 			message = fmt.Sprintf("unknown %s %q", fieldName, quoted)
-			help = "check the value and remove any double quotes"
-		default:
+			help = "check the value"
+		case isBareEnumSyntax(quoted):
 			message = fmt.Sprintf("unknown %s %q; expected one of, without quotes: %s", fieldName, quoted, allowed)
 			help = fmt.Sprintf("remove the double quotes and choose one of: %s", allowed)
+		default:
+			message = fmt.Sprintf("unknown %s %q; expected one of: %s", fieldName, quoted, allowed)
+			help = fmt.Sprintf("choose one of: %s", allowed)
 		}
 		return &Diagnostic{Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at, Message: message, Help: help}
 	}
