@@ -495,7 +495,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 		out.printf(service, servicePath, "  %s:\n", service.Name)
 		out.write(service, servicePath+".operations", "    operations:\n")
 		for _, operation := range service.Children {
-			operationPath := servicePath + ".operations." + operation.Name
+			operationPath := servicePath + "." + operation.Name
 			out.printf(operation, operationPath, "      %s:\n", operation.Name)
 			if operation.Internal {
 				out.write(operation, operationPath+".internal", "        internal: true\n")
@@ -517,10 +517,10 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 					if err != nil {
 						return err
 					}
-					out.printf(part, operationPath+".input."+part.Name, "          %s: %s\n", part.Name, value)
+					out.printf(part, operationPath+"."+part.Name, "          %s: %s\n", part.Name, value)
 				case NodeOperationOneOf:
 					// A group belongs to the operation, beside its input.
-					out.write(operation, operationPath+".one_of", "        one_of:\n")
+					out.write(part, part.Path, "        one_of:\n")
 					for _, group := range part.Children {
 						var members []string
 						for _, token := range group.Tokens {
@@ -528,7 +528,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 							// stays a name.
 							members = append(members, fmt.Sprintf("%q", token.Text))
 						}
-						out.printf(group, part.Path+"."+group.Name, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
+						out.printf(group, group.Path, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
 					}
 				case NodeOperationPrice:
 					return &Error{Diagnostics: []Diagnostic{operationPriceUnavailable(part, file.Path)},
@@ -543,7 +543,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 						if err != nil {
 							return err
 						}
-						out.printf(field, operationPath+".output."+field.Name, "          %s: %s\n", field.Name, value)
+						out.printf(field, operationPath+"."+field.Name, "          %s: %s\n", field.Name, value)
 					}
 				}
 			}

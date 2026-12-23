@@ -171,13 +171,13 @@ func TestToYAMLWithSourceMapAPI(t *testing.T) {
 	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.operations", source, "blog")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post")
-	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.operations.create_post", source, "create_post")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post", source, "create_post")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "public")
-	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.operations.create_post.public", source, "create_post")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post.public", source, "create_post")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "input", "title")
-	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.operations.create_post.input.title", source, "title")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post.title", source, "title")
 
 	// Check Unicode column lookup past a multi-byte string value on the same line.
 	var doc yaml.Node
@@ -187,13 +187,13 @@ func TestToYAMLWithSourceMapAPI(t *testing.T) {
 	lines := strings.Split(string(rendered), "\n")
 	lineIndex := line - 1
 	endCol := len([]rune(lines[lineIndex]))
-	assertSourceAt(t, sources, line, endCol, "chik/api.chik", "services.blog.operations.create_post.input.title", source, "title")
+	assertSourceAt(t, sources, line, endCol, "chik/api.chik", "services.blog.create_post.title", source, "title")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "one_of", "target")
 	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.operations.create_post.one_of.target", source, "target")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "output", "post_id")
-	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.operations.create_post.output.post_id", source, "post_id")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post.post_id", source, "post_id")
 }
 
 func TestToYAMLWithSourceMapJobs(t *testing.T) {
@@ -556,6 +556,38 @@ func TestSourceMapPathsMatchDiagnostics(t *testing.T) {
 			validSource: "surveys {\n  feedback {\n    locales: [\"en\"]\n    questions {\n      q1 {\n        type: text\n        question: { en: \"Why?\" }\n      }\n    }\n  }\n}\n",
 			keyPath:     []string{"surveys", "feedback", "questions", "q1", "type"},
 			wantCode:    CodeInvalidModifier,
+		},
+		{
+			file:       "chik/api.chik",
+			diagSource: "services {\n  posts {\n    operations {\n      get(id: Missing) -> { x: string }\n    }\n  }\n}\n",
+			keyPath:    []string{"services", "posts", "operations", "get", "input", "id"},
+			wantCode:   CodeUnknownType,
+		},
+		{
+			file:       "chik/api.chik",
+			diagSource: "services {\n  posts {\n    operations {\n      get(id: string) -> { x: Missing }\n    }\n  }\n}\n",
+			keyPath:    []string{"services", "posts", "operations", "get", "output", "x"},
+			wantCode:   CodeUnknownType,
+		},
+		{
+			file:       "chik/api.chik",
+			diagSource: "services {\n  posts {\n    operations {\n      get(id: string) -> { y: string optional }\n    }\n  }\n}\n",
+			keyPath:    []string{"services", "posts", "operations", "get", "output", "y"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:        "chik/api.chik",
+			diagSource:  "services {\n  posts {\n    operations {\n      get(id: string, slug: string) one_of(target: []) -> { x: string }\n    }\n  }\n}\n",
+			validSource: "services {\n  posts {\n    operations {\n      get(id: string, slug: string) one_of(target: [id, slug]) -> { x: string }\n    }\n  }\n}\n",
+			keyPath:     []string{"services", "posts", "operations", "get", "one_of", "target"},
+			wantCode:    CodeExpectedName,
+		},
+		{
+			file:        "chik/streams.chik",
+			diagSource:  "streams {\n  clicks {\n    table: \"clicks\"\n    partition_by: [\"organization_id\", \"event_date\"]\n    retention_days: 30\n    fields: { x: Missing }\n  }\n}\n",
+			validSource: "streams {\n  clicks {\n    table: \"clicks\"\n    partition_by: [\"organization_id\", \"event_date\"]\n    retention_days: 30\n    fields: { x: string }\n  }\n}\n",
+			keyPath:     []string{"streams", "clicks", "fields", "x"},
+			wantCode:    CodeUnknownType,
 		},
 	}
 	for _, tc := range cases {

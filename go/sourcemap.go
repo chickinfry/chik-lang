@@ -18,10 +18,13 @@ type SourcePosition struct {
 	Range Range
 	// Path uses the diagnostic declaration vocabulary: "project.server",
 	// "project.clients", "project.storage.<name>", "project.vault",
-	// "databases.main.tables.<name>", "services.<service>.operations.<op>",
+	// "databases.main.tables.<name>", "services.<service>.<op>.<field>"
+	// (with ".operations.<op>.one_of" for one_of diagnostics),
 	// "clients.<name>", "auth.<key>", "streams.<name>", "collection.<key>",
 	// "events.<name>", "surveys.<name>", and "jobs.<name>". Synthesized YAML
 	// headers such as generation and generation.server report "project".
+	// Project paths use the diagnostic names and cannot be passed directly to
+	// RoleForPath.
 	Path string
 }
 
