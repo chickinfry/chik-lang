@@ -646,13 +646,16 @@ func convertExtensions(mapping *yaml.Node) (string, []Diagnostic) {
 		return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Message: "extensions is missing"}}
 	}
 	var entries []string
-	for _, item := range extensions.Content {
-		id, _ := scalar(fields(item)["id"])
-		name := capabilityName(id)
-		if id == "platform/control-plane" {
-			id = "control-plane"
+	for index, item := range extensions.Content {
+		id, ok := scalar(fields(item)["id"])
+		if !ok || !IsEnumValue("project.capabilities", id) {
+			return "", []Diagnostic{{
+				Code: CodeConvertUnsupported, Severity: "error",
+				Path:    fmt.Sprintf("extensions[%d].id", index),
+				Message: fmt.Sprintf("unknown capability %q", id),
+			}}
 		}
-		entries = append(entries, fmt.Sprintf("%s: %s", name, id))
+		entries = append(entries, fmt.Sprintf("%s: %s", capabilityName(id), id))
 	}
 	return "  capabilities: { " + strings.Join(entries, ", ") + " }\n", nil
 }
@@ -660,7 +663,7 @@ func convertExtensions(mapping *yaml.Node) (string, []Diagnostic) {
 // capabilityName is the author-facing key for a capability identifier.
 func capabilityName(id string) string {
 	switch id {
-	case "platform/control-plane", "control-plane":
+	case "control-plane":
 		return "control_plane"
 	}
 	return strings.NewReplacer("/", "_", "-", "_").Replace(id)
