@@ -12,10 +12,18 @@ import (
 
 // maxExpandedTypeFields bounds the fields ToYAML writes while expanding types
 // for one file. YAML describes a record at every use, so two types that each
-// hold the next one twice double the fields at every level. The largest file
-// in the repository and the corpus expands to nine fields, and a document at
-// this limit holds several hundred kilobytes of field metadata.
-const maxExpandedTypeFields = 16384
+// hold the next one twice double the fields at every level. The limit is set
+// by an ordinary large project rather than by the examples in this
+// repository, which expand to nine fields at most: a thousand operations that
+// each return a type of a hundred fields reach 100000 without any type
+// reused inside another.
+const maxExpandedTypeFields = 131072
+
+// fieldCharsPerField is the length of a field name or default that counts as
+// one field. A longer one counts as one field more for each such length past
+// the first, so a type of long names or defaults cannot make the document
+// far larger than the count suggests.
+const fieldCharsPerField = 128
 
 // errTypeExpansion is returned while expanding types once the file has used
 // maxExpandedTypeFields. fieldYAML turns it into a diagnostic at the field.
@@ -33,9 +41,10 @@ type typeBudget struct {
 	limit int
 }
 
-// charge accounts one expanded field.
-func (b *typeBudget) charge() error {
-	b.used += 1
+// charge accounts one expanded field whose name or default is length
+// characters long.
+func (b *typeBudget) charge(length int) error {
+	b.used += 1 + max(0, length-fieldCharsPerField)/fieldCharsPerField
 	if b.used > b.limit {
 		return errTypeExpansion
 	}
@@ -622,49 +631,56 @@ func typeError(file *File, node *Node, message string) error {
 	}
 }
 
-// withOptional adds the YAML optional flag to a field's metadata. Only a field
-// metadata map takes it: a record's fields belong to the record.
-func withOptional(metadata string, optional bool) string {
-	if !optional || !strings.HasPrefix(metadata, "{type: ") {
-		return metadata
-	}
-	return strings.TrimSuffix(metadata, "}") + ", optional: true}"
-}
-
 // fieldYAML renders a field's metadata: its type, then the optional marker,
 // then the default. path is the field's declaration path, the one the source
 // map records. A type whose expansion passes the file's limit is reported at
 // this field, the place the author wrote the use.
 func fieldYAML(file *File, field *Node, path string, types map[string]*Node, budget *typeBudget) (string, error) {
-	value, err := fieldYAMLWithSeen(file, field, types, map[string]bool{}, budget)
+	var value strings.Builder
+	err := fieldYAMLWithSeen(&value, file, field, types, map[string]bool{}, budget)
 	if errors.Is(err, errTypeExpansion) {
 		return "", &Error{
 			Diagnostics: []Diagnostic{{
 				Code: CodeTypeExpansionTooLarge, Severity: "error", File: file.Path,
 				Path: path, Range: field.Range,
 				Message: fmt.Sprintf(
-					"the types in this file expand to more than %d fields, which is the limit; reduce types that reuse each other",
-					maxExpandedTypeFields),
+					"the types in this file expand to more than %d fields", maxExpandedTypeFields),
 			}},
 			Sources: map[string]string{file.Path: file.Source},
 		}
 	}
-	return value, err
+	if err != nil {
+		return "", err
+	}
+	return value.String(), nil
 }
 
-func fieldYAMLWithSeen(file *File, field *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) (string, error) {
-	value, err := typeYAML(file, fullType(field), types, seen, budget)
-	if err != nil {
-		return "", err
+// fieldYAMLWithSeen writes a field's metadata map to w, from the opening
+// brace to the closing one: its type, then the optional marker, then the
+// default. The text is written once, so an expanded type costs no more than
+// the part of the document it becomes.
+func fieldYAMLWithSeen(w *strings.Builder, file *File, field *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) error {
+	if err := typeYAML(w, file, fullType(field), types, seen, budget); err != nil {
+		return err
 	}
-	if field.Default == nil {
-		return withOptional(value, field.Optional), nil
+	if field.Optional {
+		w.WriteString(", optional: true")
 	}
-	literal, err := literalYAML(file, field.Default)
-	if err != nil {
-		return "", err
+	if field.Default != nil {
+		literal, err := literalYAML(file, field.Default)
+		if err != nil {
+			return err
+		}
+		// A default is written out at every use of its type, so a long one
+		// counts toward the limit like a long field name.
+		if err := budget.charge(len(literal)); err != nil {
+			return err
+		}
+		w.WriteString(", default: ")
+		w.WriteString(literal)
 	}
-	return strings.TrimSuffix(withOptional(value, field.Optional), "}") + ", default: " + literal + "}", nil
+	w.WriteByte('}')
+	return nil
 }
 
 // literalYAML renders a default literal as the YAML the compiler reads.
@@ -714,37 +730,42 @@ func valueYAML(file *File, node *Node) (string, error) {
 	return "", typeError(file, node, "a default is a string, null, a list, or a record of those")
 }
 
-// typeYAML renders a type expression as YAML field metadata.
-func typeYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) (string, error) {
+// typeYAML writes a type expression as the start of a YAML field metadata
+// map, without the closing brace. The field adds its optional marker and
+// default after it and closes the map.
+func typeYAML(w *strings.Builder, file *File, node *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) error {
 	if node == nil {
-		return "{type: string}", nil
+		w.WriteString("{type: string")
+		return nil
 	}
 	switch node.Kind {
 	case NodeTypeNullable:
-		inner, err := typeYAML(file, innerType(node), types, seen, budget)
-		if err != nil {
-			return "", err
+		if err := typeYAML(w, file, innerType(node), types, seen, budget); err != nil {
+			return err
 		}
-		return strings.TrimSuffix(inner, "}") + ", nullable: true}", nil
+		w.WriteString(", nullable: true")
+		return nil
 	case NodeTypeList:
-		return listYAML(file, node, types, seen, budget)
+		return listYAML(w, file, node, types, seen, budget)
 	case NodeTypeRecord:
-		return recordYAML(file, node, types, "object", "fields", seen, budget)
+		return recordYAML(w, file, node, types, "object", "fields", seen, budget)
 	}
 	if declared := types[node.Name]; declared != nil {
 		if seen[node.Name] {
-			return "", typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", node.Name))
+			return typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", node.Name))
 		}
 		seen[node.Name] = true
 		defer delete(seen, node.Name)
-		return typeYAML(file, innerType(declared), types, seen, budget)
+		return typeYAML(w, file, innerType(declared), types, seen, budget)
 	}
-	return fmt.Sprintf("{type: %s}", node.Name), nil
+	w.WriteString("{type: ")
+	w.WriteString(node.Name)
+	return nil
 }
 
-// listYAML renders an object list. The item fields come from the element
+// listYAML writes an object list. The item fields come from the element
 // record, expanded in place when the element names a declared type.
-func listYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) (string, error) {
+func listYAML(w *strings.Builder, file *File, node *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) error {
 	element := innerType(node)
 	record, name := resolveNamedRecordType(element, types)
 	if record == nil {
@@ -752,38 +773,48 @@ func listYAML(file *File, node *Node, types map[string]*Node, seen map[string]bo
 		if element != nil && element.Name != "" {
 			label = element.Name
 		}
-		return "", typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", label))
+		return typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", label))
 	}
 	if name != "" {
 		if seen[name] {
-			return "", typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", name))
+			return typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", name))
 		}
 		seen[name] = true
 		defer delete(seen, name)
 	}
-	return recordYAML(file, record, types, "list", "items", seen, budget)
+	return recordYAML(w, file, record, types, "list", "items", seen, budget)
 }
 
-func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string, seen map[string]bool, budget *typeBudget) (string, error) {
-	parts := make([]string, 0, len(record.Children))
+// recordYAML writes a record's metadata map without its closing brace: the
+// type and the key, then each field of the record.
+func recordYAML(w *strings.Builder, file *File, record *Node, types map[string]*Node, kind, key string, seen map[string]bool, budget *typeBudget) error {
+	w.WriteString("{type: ")
+	w.WriteString(kind)
+	w.WriteString(", ")
+	w.WriteString(key)
+	w.WriteString(": {")
 	seenFields := map[string]bool{}
-	for _, field := range record.Children {
+	for index, field := range record.Children {
 		// Charged before the field's type is expanded, so the walk stops here
 		// and never builds the rest of the expansion.
-		if err := budget.charge(); err != nil {
-			return "", err
+		if err := budget.charge(len(field.Name)); err != nil {
+			return err
 		}
 		if seenFields[field.Name] {
-			return "", entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
+			return entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
 		}
 		seenFields[field.Name] = true
-		value, err := fieldYAMLWithSeen(file, field, types, seen, budget)
-		if err != nil {
-			return "", err
+		if index > 0 {
+			w.WriteString(", ")
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s", field.Name, value))
+		w.WriteString(field.Name)
+		w.WriteString(": ")
+		if err := fieldYAMLWithSeen(w, file, field, types, seen, budget); err != nil {
+			return err
+		}
 	}
-	return fmt.Sprintf("{type: %s, %s: {%s}}", kind, key, strings.Join(parts, ", ")), nil
+	w.WriteByte('}')
+	return nil
 }
 
 func renderClients(file *File, out *yamlOut, block *Node) error {

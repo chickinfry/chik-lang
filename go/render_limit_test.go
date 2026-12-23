@@ -91,7 +91,8 @@ func expandedFields(t *testing.T, source string) int {
 
 // A type tower that doubles at every level must stop early, before the
 // fields are built. Without the limit, 22 levels took about 20 seconds and
-// 300 MB for an input of 625 bytes.
+// 300 MB for an input of 625 bytes. At this limit refusing takes about
+// 0.3 s and 17 MB.
 func TestToYAMLStopsLargeTypeExpansion(t *testing.T) {
 	file := parseClean(t, towerOperations(22, 1))
 
@@ -123,7 +124,7 @@ func TestToYAMLStopsLargeTypeExpansion(t *testing.T) {
 	if d.Severity != "error" || !validRange(d.Range) {
 		t.Errorf("diagnostic = %+v, want an error with a one-based range", d)
 	}
-	if want := fmt.Sprintf("the types in this file expand to more than %d fields, which is the limit; reduce types that reuse each other", maxExpandedTypeFields); d.Message != want {
+	if want := fmt.Sprintf("the types in this file expand to more than %d fields", maxExpandedTypeFields); d.Message != want {
 		t.Errorf("message = %q, want %q", d.Message, want)
 	}
 	if _, ok := LookupExplanation(d.Code); !ok {
@@ -184,7 +185,7 @@ func TestToYAMLTypeExpansionLimitBoundary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%d uses of %d fields fit under %d, want success: %v", fits, perField, maxExpandedTypeFields, err)
 	}
-	if fields := strings.Count(string(data), "{type: "); fields > maxExpandedTypeFields {
+	if fields := strings.Count(string(data), "{type: ") - fits; fields > maxExpandedTypeFields {
 		t.Errorf("rendered %d expanded fields, want at most %d", fields, maxExpandedTypeFields)
 	}
 	_, err = ToYAML(parseClean(t, wideInput(fits+1)))
@@ -213,6 +214,94 @@ func TestParseAndFormatIgnoreTypeExpansion(t *testing.T) {
 	if !strings.Contains(formatted, "T21 = { x: string, y: string }") {
 		t.Fatalf("Format lost the types:\n%s", formatted)
 	}
+}
+
+// bigOperations returns count operations whose input is a record of fields
+// fields. With named, one declared type holds the record and every operation
+// names it. Without, every operation writes the record out itself.
+func bigOperations(count, fields int, named bool) string {
+	var b strings.Builder
+	var record strings.Builder
+	record.WriteString("{")
+	for i := 0; i < fields; i++ {
+		fmt.Fprintf(&record, " f%d: string,", i)
+	}
+	record.WriteString(" }")
+	if named {
+		b.WriteString("types {\n  Big = " + record.String() + "\n}\n")
+	}
+	b.WriteString("services {\n  s {\n    operations {\n")
+	for i := 0; i < count; i++ {
+		value := record.String()
+		if named {
+			value = "Big"
+		}
+		fmt.Fprintf(&b, "      op%d(value: %s) -> { ok: string }\n", i, value)
+	}
+	b.WriteString("    }\n  }\n}\n")
+	return b.String()
+}
+
+// A large project puts every operation of a service in one file and reaches
+// the limit without reusing a type inside another: a thousand operations that
+// each take a record of a hundred fields are 101000 fields. Both ways of
+// writing it must render. Both cases finish in a few seconds together, most
+// of it in the second, whose source is 1.3 MB.
+func TestToYAMLRendersLargeProjects(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		named  bool
+		fields int
+	}{
+		{"one named type used by many operations", true, 101000},
+		{"unnamed records in many operations", false, 101000},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := bigOperations(1000, 100, tc.named)
+			file := parseClean(t, source)
+			start := time.Now()
+			data, err := ToYAML(file)
+			if elapsed := time.Since(start); elapsed > 5*time.Second {
+				t.Errorf("rendering took %s", elapsed)
+			}
+			if err != nil {
+				t.Fatalf("a large ordinary file was refused: %v", err)
+			}
+			if got := strings.Count(string(data), "{type: string}"); got != tc.fields {
+				t.Errorf("rendered %d string fields, want %d", got, tc.fields)
+			}
+		})
+	}
+}
+
+// A field name or default counts one field more for each fieldCharsPerField
+// characters past the first ones, so long text written at every use of a
+// type is bounded together with the number of fields.
+func TestToYAMLCountsLongFieldText(t *testing.T) {
+	long := strings.Repeat("a", 3*fieldCharsPerField)
+	var b strings.Builder
+	b.WriteString("types {\n  Note = { text: string optional = \"" + long + "\" }\n}\n")
+	b.WriteString("services {\n  s {\n    operations {\n")
+	for i := 0; i < 4; i++ {
+		b.WriteString("      op(value: Note) -> { ok: string }\n")
+	}
+	b.WriteString("    }\n  }\n}\n")
+	file := parseClean(t, b.String())
+	types := declaredTypes(file)
+	operation := child(child(file.Root.Children[1], 0), 0)
+	// One field and a default that is three field lengths long once quoted:
+	// four fields per use.
+	budget := &typeBudget{limit: 15}
+	for i := 0; i < 3; i++ {
+		if _, err := fieldYAML(file, child(operation, 0), "value", types, budget); err != nil {
+			t.Fatalf("use %d must fit: %v", i+1, err)
+		}
+	}
+	if budget.used != 12 {
+		t.Fatalf("three uses charged %d, want 12", budget.used)
+	}
+	_, err := fieldYAML(file, child(operation, 0), "value", types, budget)
+	expansionError(t, err)
 }
 
 // Sharing a type between several fields is ordinary and must keep rendering
