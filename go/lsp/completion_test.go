@@ -221,4 +221,17 @@ func TestContextualCompletion(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("project server completion excludes hidden csharp", func(t *testing.T) {
+		source := "project {\n  server: \n}\n"
+		uri := "file:///project/chik/project.chik"
+		doc := newDocument(uri, 1, source)
+		s := &server{documents: map[string]*document{uri: doc}}
+		items := s.completionItems(doc, doc.position(2, 11))
+		for _, item := range items {
+			if item.Label == "csharp" {
+				t.Fatalf("csharp must not appear in project.server completions: %+v", items)
+			}
+		}
+	})
 }
