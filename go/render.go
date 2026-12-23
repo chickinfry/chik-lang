@@ -3,7 +3,6 @@ package chiklang
 import (
 	jsonv2 "encoding/json/v2"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 
@@ -116,15 +115,15 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				fmt.Fprintf(&project, "  name: %s\n", value)
 			}
 		case "server":
-			fmt.Fprintf(&server, "    language: %s\n", quoteIfString(child(entry, 0)))
+			fmt.Fprintf(&server, "    language: %s\n", yamlEnumValue(child(entry, 0)))
 		case "secrets":
 			fmt.Fprintf(&server, "    secrets: %s\n", listOf(child(entry, 0)))
 		case "clients":
-			fmt.Fprintf(&clients, "  clients: %s\n", listOf(child(entry, 0)))
+			fmt.Fprintf(&clients, "  clients: %s\n", quotedEnumList(child(entry, 0)))
 		case "storage":
 			storage.WriteString("storage:\n")
 			for _, pair := range child(entry, 0).Children {
-				fmt.Fprintf(&storage, "  %s: %s\n", pair.Name, quoteIfString(child(pair, 0)))
+				fmt.Fprintf(&storage, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 			}
 		case "kv":
 			if kv.Len() != 0 {
@@ -146,14 +145,11 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				}
 				seen[pair.Name] = true
 				kind := child(pair, 0)
-				if kind == nil || kind.Kind != NodeTypeRef || len(kind.Tokens) != 1 {
-					return entryError(file, pair, "kv store kinds must be strings")
+				val, ok := enumValue(kind)
+				if !ok || !IsEnumValue("project.kv", val) {
+					return entryError(file, pair, "kv store kinds must be results or counters")
 				}
-				token := kind.Tokens[0]
-				if token.Kind != String && (token.Kind != Ident || token.Text == "true" || token.Text == "false" || token.Text == "null") {
-					return entryError(file, pair, "kv store kinds must be strings")
-				}
-				fmt.Fprintf(&kv, "  %q: %q\n", pair.Name, token.Text)
+				fmt.Fprintf(&kv, "  %q: %q\n", pair.Name, val)
 			}
 		case "ai":
 			if ai.Len() != 0 {
@@ -163,12 +159,18 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				return err
 			}
 		case "vault":
-			if value, ok := scalarOf(child(entry, 0)); ok {
-				fmt.Fprintf(&vault, "vault: %s\n", value)
+			val := child(entry, 0)
+			if val != nil && val.Kind == NodeTypeRecord && val.Name == "" {
+				vault.WriteString("vault:\n")
+				for _, pair := range val.Children {
+					fmt.Fprintf(&vault, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
+				}
+			} else if value, ok := enumValue(val); ok {
+				fmt.Fprintf(&vault, "vault: %q\n", value)
 			}
 		case "realtime":
-			if value, ok := scalarOf(child(entry, 0)); ok {
-				fmt.Fprintf(&realtime, "realtime: %s\n", value)
+			if value, ok := enumValue(child(entry, 0)); ok {
+				fmt.Fprintf(&realtime, "realtime: %q\n", value)
 			}
 		case "web_push":
 			literal := child(entry, 0)
@@ -191,7 +193,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 					Diagnostics: []Diagnostic{{
 						Code: CodeConvertUnsupported, Severity: "error", File: file.Path,
 						Path:    entry.Path,
-						Message: "capabilities must be a name-keyed map, such as { control_plane: \"platform/control-plane\" }",
+						Message: "capabilities must be a name-keyed map",
 						Range: Range{
 							Start: entry.Range.Start,
 							End:   Pos{Line: entry.Range.Start.Line, Column: entry.Range.Start.Column + len([]rune(entry.Name))},
@@ -238,7 +240,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 					}
 				}
 				seen[pair.Name] = true
-				fmt.Fprintf(&capabilities, "  %s: %s\n", pair.Name, quoteIfString(child(pair, 0)))
+				fmt.Fprintf(&capabilities, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 			}
 		default:
 			return unknownEntry(file, entry)
@@ -325,9 +327,46 @@ func listOf(node *Node) string {
 	return "[" + strings.Join(values, ", ") + "]"
 }
 
+func yamlEnumValue(node *Node) string {
+	if value, ok := enumValue(node); ok {
+		return fmt.Sprintf("%q", value)
+	}
+	return quoteIfString(node)
+}
+
+func quotedEnumList(node *Node) string {
+	if node == nil {
+		return "[]"
+	}
+	var values []string
+	for _, item := range node.Children {
+		values = append(values, yamlEnumValue(item))
+	}
+	return "[" + strings.Join(values, ", ") + "]"
+}
+
 func renderSchema(file *File, out *strings.Builder, block *Node) error {
+	if block.Name == "database" {
+		return entryError(file, block, "database { ... } is no longer accepted; write databases { main { ... } }")
+	}
+	var main *Node
+	for _, db := range block.Children {
+		if db.Kind != NodeEntry || db.NameRange.End.Line == 0 {
+			continue
+		}
+		if db.Name != "main" {
+			return entryError(file, db, fmt.Sprintf("only one database (main) is supported in this project; remove %q", db.Name))
+		}
+		if main != nil {
+			return entryError(file, db, `database "main" appears more than once`)
+		}
+		main = db
+	}
+	if main == nil {
+		return entryError(file, block, "databases requires a main { ... } block")
+	}
 	out.WriteString("database:\n")
-	for _, entry := range block.Children {
+	for _, entry := range main.Children {
 		switch entry.Name {
 		case "profile":
 			fmt.Fprintf(out, "  profile: %s\n", quoteIfString(child(entry, 0)))
@@ -659,6 +698,10 @@ func renderClients(file *File, out *strings.Builder, block *Node) error {
 	for _, entry := range block.Children {
 		fmt.Fprintf(out, "  %s:\n", entry.Name)
 		for _, field := range child(entry, 0).Children {
+			if field.Name == "template" || field.Name == "api" {
+				fmt.Fprintf(out, "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
+				continue
+			}
 			fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(child(field, 0)))
 		}
 	}
@@ -701,6 +744,48 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 			if len(value.Children) == 0 {
 				return entryError(file, entry, "auth.vendor must declare name, issuer, or audience")
 			}
+		}
+		if entry.Name == "methods" && value != nil && value.Kind == NodeTypeList {
+			fmt.Fprintf(out, "  %s: %s\n", entry.Name, quotedEnumList(value))
+			continue
+		}
+		if (entry.Name == "account_linking" || entry.Name == "signup") && value != nil {
+			fmt.Fprintf(out, "  %s: %s\n", entry.Name, yamlEnumValue(value))
+			continue
+		}
+		if entry.Name == "email" && value != nil && value.Kind == NodeTypeRecord && len(value.Children) != 0 {
+			fmt.Fprintf(out, "  %s:\n", entry.Name)
+			for _, field := range value.Children {
+				if field.Name == "verification" || field.Name == "transport" {
+					fmt.Fprintf(out, "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
+					continue
+				}
+				fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(field))
+			}
+			continue
+		}
+		if entry.Name == "rate_limits" && value != nil && value.Kind == NodeTypeRecord && len(value.Children) != 0 {
+			fmt.Fprintf(out, "  %s:\n", entry.Name)
+			for _, field := range value.Children {
+				if field.Name == "signup" {
+					if sv := child(field, 0); sv != nil && sv.Kind == NodeTypeRecord {
+						var parts []string
+						for _, inner := range sv.Children {
+							if inner.Name == "signal" {
+								parts = append(parts, fmt.Sprintf("signal: %s", yamlEnumValue(child(inner, 0))))
+								continue
+							}
+							parts = append(parts, fmt.Sprintf("%s: %s", inner.Name, inlineOf(inner)))
+						}
+						fmt.Fprintf(out, "    signup: {%s}\n", strings.Join(parts, ", "))
+						continue
+					}
+					fmt.Fprintf(out, "    signup: %s\n", yamlEnumValue(child(field, 0)))
+					continue
+				}
+				fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(field))
+			}
+			continue
 		}
 		if value != nil && value.Kind == NodeTypeList {
 			fmt.Fprintf(out, "  %s: %s\n", entry.Name, listOf(value))
@@ -810,7 +895,7 @@ func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[st
 					v, _ := boolValue(child(entry, 0))
 					fmt.Fprintf(out, "  events: %t\n", v)
 				case "consent":
-					v, _ := stringValue(child(entry, 0))
+					v, _ := enumValue(child(entry, 0))
 					fmt.Fprintf(out, "  consent: %q\n", v)
 				}
 			}
@@ -927,9 +1012,6 @@ var jobNumberKeys = map[string][2]int{
 	"failure_threshold":  {1, 720},
 	"recovery_threshold": {1, 720},
 }
-
-// jobPresets are the named schedules a job may choose instead of a cron expression.
-var jobPresets = []string{"every_minute", "hourly", "daily", "weekly", "monthly"}
 
 // renderJobs writes the jobs block's YAML form: every job nested under one jobs
 // key, holding the keys the author wrote in that order. Defaults are left out,
@@ -1064,13 +1146,10 @@ func renderSchedule(file *File, out *strings.Builder, entry *Node, record *Node)
 		return entryError(file, entry, "schedule must specify exactly one of cron or preset")
 	}
 	if preset != nil {
-		name, ok := stringText(child(preset, 0))
-		if !ok {
-			return entryError(file, preset, "preset must be a string")
+		if diag := checkEnumValue("jobs.schedule.preset", "preset", preset.Path, child(preset, 0)); diag != nil {
+			return &Error{Diagnostics: []Diagnostic{*diag}, Sources: map[string]string{file.Path: file.Source}}
 		}
-		if !slices.Contains(jobPresets, name) {
-			return entryError(file, preset, "unsupported schedule preset")
-		}
+		name, _ := enumValue(child(preset, 0))
 		fmt.Fprintf(out, "    schedule: {preset: %q}\n", name)
 		return nil
 	}
@@ -1152,10 +1231,17 @@ func jobInput(out *strings.Builder, node *Node) bool {
 		out.WriteString("]")
 		return true
 	case NodeTypeRef:
-		if len(node.Tokens) != 1 {
+		if len(node.Tokens) == 0 {
 			return false
 		}
 		token := node.Tokens[0]
+		if len(node.Tokens) > 1 {
+			if token.Kind == Ident && node.Name != "" {
+				fmt.Fprintf(out, "%q", node.Name)
+				return true
+			}
+			return false
+		}
 		switch token.Kind {
 		case String:
 			fmt.Fprintf(out, "%q", token.Text)

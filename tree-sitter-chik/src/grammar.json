@@ -1512,7 +1512,7 @@
         },
         {
           "type": "STRING",
-          "value": "database"
+          "value": "databases"
         },
         {
           "type": "STRING",
@@ -1643,9 +1643,41 @@
         },
         {
           "type": "SYMBOL",
+          "name": "hyphenated_value"
+        },
+        {
+          "type": "SYMBOL",
           "name": "identifier"
         }
       ]
+    },
+    "hyphenated_value": {
+      "type": "TOKEN",
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "PATTERN",
+            "value": "[A-Za-z_][A-Za-z0-9_]*"
+          },
+          {
+            "type": "REPEAT1",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "-"
+                },
+                {
+                  "type": "PATTERN",
+                  "value": "[A-Za-z0-9_]+"
+                }
+              ]
+            }
+          }
+        ]
+      }
     },
     "config_record": {
       "type": "SEQ",

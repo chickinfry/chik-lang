@@ -28,7 +28,8 @@ func Check(file *File) []Diagnostic {
 	c.diags = append(c.diags, checkStreams(c.file, types, false)...)
 	c.diags = append(c.diags, checkAnalytics(c.file, types, false)...)
 	c.diags = append(c.diags, checkSurveys(c.file)...)
-	c.diags = append(c.diags, checkSchemaTables(c.file)...)
+	c.diags = append(c.diags, checkSchemaDatabases(c.file)...)
+	c.diags = append(c.diags, checkEnums(c.file)...)
 	return c.diags
 }
 
@@ -279,30 +280,331 @@ func isReservedTableName(name string) bool {
 	return name == "transaction"
 }
 
-// checkSchemaTables rejects table names that generated code reserves. The
-// database handle exposes "transaction" as the method that runs several
-// writes as one unit.
-func checkSchemaTables(file *File) []Diagnostic {
+// checkSchemaDatabases validates the named database blocks inside databases { ... }.
+// The grammar accepts multiple named databases; this release accepts only main,
+// requires main whenever databases is declared, and rejects duplicate main blocks
+// and reserved table names.
+func checkSchemaDatabases(file *File) []Diagnostic {
 	var diags []Diagnostic
 	for _, block := range file.Root.Children {
 		if block.Kind != NodeSchemaBlock {
 			continue
 		}
-		for _, entry := range block.Children {
-			if entry.Name != "tables" {
+		// An old database { ... } block already carries its own syntax error.
+		if block.Name == "database" {
+			continue
+		}
+		mainCount := 0
+		for _, db := range block.Children {
+			// Stray key: value entries inside databases { ... } lack a NameRange
+			// and are already reported by the parser.
+			if db.Kind != NodeEntry || db.NameRange.End.Line == 0 {
 				continue
 			}
-			for _, table := range entry.Children {
-				if !isReservedTableName(table.Name) {
+			dbPath := "databases." + db.Name
+			if db.Name == "main" {
+				mainCount++
+				if mainCount > 1 {
+					diags = append(diags, Diagnostic{
+						Code: CodeDuplicateName, Severity: "error", Path: dbPath,
+						Message: `database "main" appears more than once`,
+						Help:    "merge both main blocks into one",
+						Range:   db.NameRange,
+					})
+				}
+			} else {
+				diags = append(diags, Diagnostic{
+					Code: CodeOutsideBeta, Severity: "error", Path: dbPath,
+					Message: fmt.Sprintf("only one database (main) is supported in this project; remove %q", db.Name),
+					Help:    "keep only the main database block until multi-database projects are enabled",
+					Range:   db.NameRange,
+				})
+			}
+			for _, entry := range db.Children {
+				switch entry.Name {
+				case "profile":
+					if diag := checkEnumValue("databases.profile", "profile", dbPath+".profile", child(entry, 0)); diag != nil {
+						diags = append(diags, *diag)
+					}
+				case "tables":
+					if entry.NameRange.End.Line == 0 {
+						diags = append(diags, Diagnostic{
+							Code: CodeInvalidModifier, Severity: "error", Path: dbPath + ".tables",
+							Message: "tables must be a block: tables { ... }",
+							Help:    "write tables as a block using { ... }",
+							Range:   entry.Range,
+						})
+						continue
+					}
+					for _, table := range entry.Children {
+						if isReservedTableName(table.Name) {
+							start := table.Range.Start
+							end := Pos{Line: start.Line, Column: start.Column + len([]rune(table.Name))}
+							diags = append(diags, Diagnostic{
+								Code: CodeReservedName, Severity: "error", Path: table.Path,
+								Message: fmt.Sprintf("table name %q is reserved", table.Name),
+								Range:   Range{Start: start, End: end},
+							})
+						}
+						for _, group := range table.Children {
+							if group.Name != "columns" {
+								continue
+							}
+							for _, column := range group.Children {
+								colPath := table.Path + ".columns." + column.Name
+								colVal := child(column, 0)
+								if colVal == nil || colVal.Kind != NodeTypeRecord || colVal.Name != "" {
+									diags = append(diags, Diagnostic{
+										Code: CodeInvalidModifier, Severity: "error", Path: colPath,
+										Message: fmt.Sprintf("column %s must be a record", column.Name),
+										Help:    "wrap column settings in { ... }, such as { type: id }",
+										Range:   column.Range,
+									})
+									continue
+								}
+								for _, field := range colVal.Children {
+									fieldPath := colPath + "." + field.Name
+									fieldVal := child(field, 0)
+									switch field.Name {
+									case "type":
+										if diag := checkEnumValue("databases.column.type", "type", fieldPath, fieldVal); diag != nil {
+											diags = append(diags, *diag)
+										}
+									case "default":
+										if fieldVal == nil || fieldVal.Kind != NodeTypeRecord || fieldVal.Name != "" {
+											diags = append(diags, Diagnostic{
+												Code: CodeInvalidModifier, Severity: "error", Path: fieldPath,
+												Message: "default must be a record",
+												Help:    "wrap default settings in { ... }, such as { kind: uuid }",
+												Range:   field.Range,
+											})
+											continue
+										}
+										for _, inner := range fieldVal.Children {
+											if inner.Name == "kind" {
+												if diag := checkEnumValue("databases.default.kind", "default.kind", fieldPath+".kind", child(inner, 0)); diag != nil {
+													diags = append(diags, *diag)
+												}
+											}
+										}
+									case "references":
+										if fieldVal != nil && fieldVal.Kind == NodeTypeRecord && fieldVal.Name == "" {
+											for _, inner := range fieldVal.Children {
+												if inner.Name == "auth" {
+													if diag := checkEnumValue("databases.references.auth", "references.auth", fieldPath+".auth", child(inner, 0)); diag != nil {
+														diags = append(diags, *diag)
+													}
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+		if mainCount == 0 {
+			diags = append(diags, Diagnostic{
+				Code: CodeExpectedName, Severity: "error", Path: "databases",
+				Message: "databases requires a main { ... } block",
+				Help:    "add a main { ... } block inside databases { ... }",
+				Range:   block.NameRange,
+			})
+		}
+	}
+	return diags
+}
+
+// checkEnums validates every fixed-choice declaration value and container shape
+// (list vs record) across project, clients, auth, and jobs blocks.
+// (databases.*, analytics.collection.consent, and surveys.question.type are
+// checked alongside their own sections.)
+func checkEnums(file *File) []Diagnostic {
+	var diags []Diagnostic
+	add := func(diag *Diagnostic) {
+		if diag != nil {
+			diags = append(diags, *diag)
+		}
+	}
+	requireList := func(path, fieldName string, entry *Node) bool {
+		value := child(entry, 0)
+		if value != nil && value.Kind == NodeTypeList {
+			return true
+		}
+		at := entry.Range
+		if value != nil {
+			at = value.Range
+		}
+		diags = append(diags, Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
+			Message: fmt.Sprintf("%s must be a list", fieldName),
+			Help:    "wrap values in [ ... ]",
+		})
+		return false
+	}
+	requireRecord := func(path, fieldName string, entry *Node) bool {
+		value := child(entry, 0)
+		if value != nil && value.Kind == NodeTypeRecord && value.Name == "" {
+			return true
+		}
+		at := entry.Range
+		if value != nil {
+			at = value.Range
+		}
+		diags = append(diags, Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
+			Message: fmt.Sprintf("%s must be a record", fieldName),
+			Help:    "wrap entries in { ... }",
+		})
+		return false
+	}
+	for _, block := range file.Root.Children {
+		switch block.Kind {
+		case NodeProjectBlock:
+			for _, entry := range block.Children {
+				path := "project." + entry.Name
+				value := child(entry, 0)
+				switch entry.Name {
+				case "server":
+					add(checkEnumValue("project.server", "server", path, value))
+				case "clients":
+					if requireList(path, "clients", entry) {
+						diags = append(diags, checkEnumList("project.clients", "clients", path, value)...)
+					}
+				case "secrets":
+					requireList(path, "secrets", entry)
+				case "storage":
+					if requireRecord(path, "storage", entry) {
+						for _, pair := range value.Children {
+							add(checkEnumValue("project.storage", "storage", path+"."+pair.Name, child(pair, 0)))
+						}
+					}
+				case "kv":
+					if requireRecord(path, "kv", entry) {
+						for _, pair := range value.Children {
+							add(checkEnumValue("project.kv", "kv", path+"."+pair.Name, child(pair, 0)))
+						}
+					}
+				case "ai":
+					requireRecord(path, "ai", entry)
+				case "vault":
+					if value != nil && value.Kind == NodeTypeRecord && value.Name == "" {
+						for _, pair := range value.Children {
+							add(checkEnumValue("project.vault", "vault", path+"."+pair.Name, child(pair, 0)))
+						}
+					} else {
+						add(checkEnumValue("project.vault", "vault", path, value))
+					}
+				case "realtime":
+					add(checkEnumValue("project.realtime", "realtime", path, value))
+				case "capabilities":
+					if requireRecord(path, "capabilities", entry) {
+						for _, pair := range value.Children {
+							add(checkEnumValue("project.capabilities", "capabilities", path+"."+pair.Name, child(pair, 0)))
+						}
+					}
+				}
+			}
+		case NodeClientsBlock:
+			for _, entry := range block.Children {
+				path := "clients." + entry.Name
+				if !requireRecord(path, entry.Name, entry) {
 					continue
 				}
-				start := table.Range.Start
-				end := Pos{Line: start.Line, Column: start.Column + len([]rune(table.Name))}
-				diags = append(diags, Diagnostic{
-					Code: CodeReservedName, Severity: "error", Path: table.Path,
-					Message: fmt.Sprintf("table name %q is reserved", table.Name),
-					Range:   Range{Start: start, End: end},
-				})
+				record := child(entry, 0)
+				for _, field := range record.Children {
+					fieldPath := path + "." + field.Name
+					switch field.Name {
+					case "template":
+						add(checkEnumValue("clients.template", "template", fieldPath, child(field, 0)))
+					case "api":
+						add(checkEnumValue("clients.api", "api", fieldPath, child(field, 0)))
+					case "auth":
+						if requireRecord(fieldPath, "auth", field) {
+							for _, inner := range child(field, 0).Children {
+								if inner.Name == "redirect_uris" {
+									requireList(fieldPath+".redirect_uris", "redirect_uris", inner)
+								}
+							}
+						}
+					}
+				}
+			}
+		case NodeAuthBlock:
+			for _, entry := range block.Children {
+				path := "auth." + entry.Name
+				value := child(entry, 0)
+				switch entry.Name {
+				case "methods":
+					if requireList(path, "methods", entry) {
+						diags = append(diags, checkEnumList("auth.methods", "methods", path, value)...)
+					}
+				case "origins":
+					requireList(path, "origins", entry)
+				case "account_linking":
+					add(checkEnumValue("auth.account_linking", "account_linking", path, value))
+				case "signup":
+					add(checkEnumValue("auth.signup", "signup", path, value))
+				case "session":
+					requireRecord(path, "session", entry)
+				case "vendor":
+					requireRecord(path, "vendor", entry)
+				case "email":
+					if requireRecord(path, "email", entry) {
+						for _, field := range value.Children {
+							fieldPath := path + "." + field.Name
+							switch field.Name {
+							case "verification":
+								add(checkEnumValue("auth.email.verification", "email.verification", fieldPath, child(field, 0)))
+							case "transport":
+								add(checkEnumValue("auth.email.transport", "email.transport", fieldPath, child(field, 0)))
+							}
+						}
+					}
+				case "rate_limits":
+					if requireRecord(path, "rate_limits", entry) {
+						for _, field := range value.Children {
+							if field.Name != "signup" {
+								continue
+							}
+							fieldPath := path + ".signup"
+							signupVal := child(field, 0)
+							if signupVal != nil && signupVal.Kind == NodeTypeRecord && signupVal.Name == "" {
+								for _, inner := range signupVal.Children {
+									if inner.Name == "signal" {
+										add(checkEnumValue("auth.rate_limits.signup.signal", "rate_limits.signup.signal", fieldPath+".signal", child(inner, 0)))
+									}
+								}
+							} else {
+								add(checkEnumValue("auth.rate_limits.signup", "rate_limits.signup", fieldPath, signupVal))
+							}
+						}
+					}
+				}
+			}
+		case NodeJobsBlock:
+			for _, job := range block.Children {
+				if job.Kind != NodeJob {
+					continue
+				}
+				for _, entry := range job.Children {
+					switch entry.Name {
+					case "input":
+						requireRecord(job.Path+".input", "input", entry)
+					case "schedule":
+						if !requireRecord(job.Path+".schedule", "schedule", entry) {
+							continue
+						}
+						record := child(entry, 0)
+						for _, field := range record.Children {
+							if field.Name == "preset" {
+								add(checkEnumValue("jobs.schedule.preset", "preset", job.Path+".schedule.preset", child(field, 0)))
+							}
+						}
+					}
+				}
 			}
 		}
 	}
@@ -764,9 +1066,15 @@ func checkAnalytics(file *File, types map[string]*Node, forRender bool) []Diagno
 							report(CodeInvalidModifier, entry.Path, entry.Range, "collection.events must be true or false")
 						}
 					case "consent":
-						v, ok := stringValue(child(entry, 0))
-						if !ok || (v != "required" && v != "granted") {
-							report(CodeInvalidModifier, entry.Path, entry.Range, `collection.consent must be "required" or "granted"`)
+						if diag := checkEnumValue("analytics.collection.consent", "collection.consent", entry.Path, child(entry, 0)); diag != nil {
+							diags = append(diags, Diagnostic{
+								Code:     diag.Code,
+								Severity: diag.Severity,
+								File:     file.Path,
+								Path:     diag.Path,
+								Range:    diag.Range,
+								Message:  diag.Message,
+							})
 						}
 					default:
 						report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown collection setting "+entry.Name)
@@ -1060,11 +1368,11 @@ func checkSurveyQuestion(question *Node, locales []string, report surveyReport) 
 		}
 		switch entry.Name {
 		case "type":
-			v, ok := stringValue(child(entry, 0))
-			if !ok || (v != "score" && v != "choice" && v != "text") {
-				report(entry.Path, entry.Range, CodeInvalidModifier, `type must be "score", "choice", or "text"`)
+			if diag := checkEnumValue("surveys.question.type", "type", entry.Path, child(entry, 0)); diag != nil {
+				report(diag.Path, diag.Range, diag.Code, diag.Message)
 				continue
 			}
+			v, _ := enumValue(child(entry, 0))
 			kind = v
 		case "required":
 			v, ok := boolValue(child(entry, 0))
@@ -1095,13 +1403,13 @@ func checkSurveyQuestion(question *Node, locales []string, report surveyReport) 
 		}
 	}
 	if kind == "choice" && settings["choices"] == nil {
-		report(question.Path, question.NameRange, CodeInvalidModifier, `choices is required when type is "choice"`)
+		report(question.Path, question.NameRange, CodeInvalidModifier, "choices is required when type is choice")
 	}
 	if entry := settings["labels"]; entry != nil && kind != "" && kind != "score" {
-		report(entry.Path, entry.Range, CodeInvalidModifier, `labels is only valid when type is "score"`)
+		report(entry.Path, entry.Range, CodeInvalidModifier, "labels is only valid when type is score")
 	}
 	if entry := settings["choices"]; entry != nil && kind != "" && kind != "choice" {
-		report(entry.Path, entry.Range, CodeInvalidModifier, `choices is only valid when type is "choice"`)
+		report(entry.Path, entry.Range, CodeInvalidModifier, "choices is only valid when type is choice")
 	}
 	return required
 }

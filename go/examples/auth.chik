@@ -1,8 +1,8 @@
 auth {
-  methods: ["email-password", "google"]
+  methods: [email-password, google]
   origins: ["https://app.example.test"]
-  account_linking: "manual"
-  signup: "open"
+  account_linking: manual
+  signup: open
   browser_session: false
   mfa: true
 }

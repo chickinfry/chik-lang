@@ -46,7 +46,7 @@ function chikFiles(dir) {
 // the chik/ layout it expects.
 // baselineProject is the smallest declaration chik check accepts as a project.
 // A submission that declares its own project.chik overwrites it.
-const baselineProject = 'project {\n  name: "gate"\n  server: "typescript"\n}\n';
+const baselineProject = 'project {\n  name: "gate"\n  server: typescript\n}\n';
 
 function runCheck(server, submission) {
   const project = mkdtempSync(join(tmpdir(), "chik-gate-"));

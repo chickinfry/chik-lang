@@ -303,7 +303,7 @@ module.exports = grammar({
     ),
 
     block_role: _ => choice(
-      "project", "database", "auth", "clients", "jobs",
+      "project", "databases", "auth", "clients", "jobs",
     ),
 
     _config_item: $ => choice(
@@ -332,8 +332,13 @@ module.exports = grammar({
       $.boolean,
       $.config_record,
       $.config_list,
+      $.hyphenated_value,
       $.identifier,
     ),
+
+    // Fixed-choice values such as email-password, invite-only, or
+    // web-typescript contain hyphens with no surrounding whitespace.
+    hyphenated_value: _ => token(seq(/[A-Za-z_][A-Za-z0-9_]*/, repeat1(seq("-", /[A-Za-z0-9_]+/)))),
 
     config_record: $ => seq("{", repeat($._config_item), "}"),
 

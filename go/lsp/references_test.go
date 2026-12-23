@@ -167,16 +167,16 @@ func TestDefinitionRejectsWorkspaceSymlinkEscape(t *testing.T) {
 
 func TestReferencesResolveForeignKeyTable(t *testing.T) {
 	uri := "file:///schema.chik"
-	source := "project { name: \"posts\" }\ndatabase {\n  tables {\n    posts {\n      columns: { id: id }\n      foreign_keys: { parent: { references: { table: \"posts\", columns: [\"id\"] } } }\n    }\n  }\n}\n"
+	source := "project { name: \"posts\" }\ndatabases {\n  main {\n    tables {\n      posts {\n        columns: { id: id }\n        foreign_keys: { parent: { references: { table: \"posts\", columns: [\"id\"] } } }\n      }\n    }\n  }\n}\n"
 	open := fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"version":1,"text":%q}}}`, uri, source)
-	column := strings.Index(strings.Split(source, "\n")[5], "\"posts\"")
-	definition := locations(t, run(t, open, request("textDocument/definition", uri, 5, column+1, false)))
-	target := Location{URI: uri, Range: Range{Start: Position{Line: 3, Character: 4}, End: Position{Line: 3, Character: 9}}}
+	column := strings.Index(strings.Split(source, "\n")[6], "\"posts\"")
+	definition := locations(t, run(t, open, request("textDocument/definition", uri, 6, column+1, false)))
+	target := Location{URI: uri, Range: Range{Start: Position{Line: 4, Character: 6}, End: Position{Line: 4, Character: 11}}}
 	if !reflect.DeepEqual(definition, []Location{target}) {
 		t.Fatalf("table definition = %+v, want %+v", definition, target)
 	}
-	found := locations(t, run(t, open, request("textDocument/references", uri, 3, 4, false)))
-	want := Location{URI: uri, Range: Range{Start: Position{Line: 5, Character: column}, End: Position{Line: 5, Character: column + len("\"posts\"")}}}
+	found := locations(t, run(t, open, request("textDocument/references", uri, 4, 6, false)))
+	want := Location{URI: uri, Range: Range{Start: Position{Line: 6, Character: column}, End: Position{Line: 6, Character: column + len("\"posts\"")}}}
 	if !reflect.DeepEqual(found, []Location{want}) {
 		t.Fatalf("table references = %+v, want %+v", found, want)
 	}
@@ -184,17 +184,19 @@ func TestReferencesResolveForeignKeyTable(t *testing.T) {
 
 func TestReferencesResolveForeignKeyColumns(t *testing.T) {
 	const uri = "file:///schema.chik"
-	const source = `database {
-  profile: "postgresql"
-  tables {
-    parents {
-      columns { id: { type: id }, region: { type: string } }
-      primary_key: ["id", "region"]
-    }
-    children {
-      columns { id: { type: id }, parent_region: { type: string } }
-      foreign_keys {
-        parent { columns: ["id", "parent_region"], references: { columns: ["id", "region"], table: "parents" } }
+	const source = `databases {
+  main {
+    profile: postgresql
+    tables {
+      parents {
+        columns { id: { type: id }, region: { type: string } }
+        primary_key: ["id", "region"]
+      }
+      children {
+        columns { id: { type: id }, parent_region: { type: string } }
+        foreign_keys {
+          parent { columns: ["id", "parent_region"], references: { columns: ["id", "region"], table: "parents" } }
+        }
       }
     }
   }
@@ -202,37 +204,37 @@ func TestReferencesResolveForeignKeyColumns(t *testing.T) {
 `
 	open := fmt.Sprintf(`{"jsonrpc":"2.0","method":"textDocument/didOpen","params":{"textDocument":{"uri":%q,"version":1,"text":%q}}}`, uri, source)
 	lines := strings.Split(source, "\n")
-	fkLine := lines[10]
+	fkLine := lines[11]
 	for _, tc := range []struct {
 		name       string
 		declLine   int
 		declColumn int
 		useColumn  int
 	}{
-		{"id", 4, strings.Index(lines[4], "id:"), strings.LastIndex(fkLine, `"id"`)},
-		{"region", 4, strings.Index(lines[4], "region:"), strings.Index(fkLine, `"region"`)},
-		{"id", 8, strings.Index(lines[8], "id:"), strings.Index(fkLine, `"id"`)},
-		{"parent_region", 8, strings.Index(lines[8], "parent_region:"), strings.Index(fkLine, `"parent_region"`)},
+		{"id", 5, strings.Index(lines[5], "id:"), strings.LastIndex(fkLine, `"id"`)},
+		{"region", 5, strings.Index(lines[5], "region:"), strings.Index(fkLine, `"region"`)},
+		{"id", 9, strings.Index(lines[9], "id:"), strings.Index(fkLine, `"id"`)},
+		{"parent_region", 9, strings.Index(lines[9], "parent_region:"), strings.Index(fkLine, `"parent_region"`)},
 	} {
 		declaration := Location{URI: uri, Range: Range{
 			Start: Position{Line: tc.declLine, Character: tc.declColumn},
 			End:   Position{Line: tc.declLine, Character: tc.declColumn + len(tc.name)},
 		}}
 		use := Location{URI: uri, Range: Range{
-			Start: Position{Line: 10, Character: tc.useColumn},
-			End:   Position{Line: 10, Character: tc.useColumn + len(tc.name) + 2},
+			Start: Position{Line: 11, Character: tc.useColumn},
+			End:   Position{Line: 11, Character: tc.useColumn + len(tc.name) + 2},
 		}}
-		definition := locations(t, run(t, open, request("textDocument/definition", uri, 10, tc.useColumn+1, false)))
+		definition := locations(t, run(t, open, request("textDocument/definition", uri, 11, tc.useColumn+1, false)))
 		if !reflect.DeepEqual(definition, []Location{declaration}) {
 			t.Errorf("column definition at %+v = %+v, want %+v", use.Range.Start, definition, declaration)
 		}
 		found := locations(t, run(t, open, request("textDocument/references", uri, tc.declLine, tc.declColumn, false)))
 		want := []Location{use}
-		if tc.declLine == 4 {
-			primaryKeyColumn := strings.Index(lines[5], `"`+tc.name+`"`)
+		if tc.declLine == 5 {
+			primaryKeyColumn := strings.Index(lines[6], `"`+tc.name+`"`)
 			want = append([]Location{{URI: uri, Range: Range{
-				Start: Position{Line: 5, Character: primaryKeyColumn},
-				End:   Position{Line: 5, Character: primaryKeyColumn + len(tc.name) + 2},
+				Start: Position{Line: 6, Character: primaryKeyColumn},
+				End:   Position{Line: 6, Character: primaryKeyColumn + len(tc.name) + 2},
 			}}}, want...)
 		}
 		if !reflect.DeepEqual(found, want) {
@@ -243,24 +245,26 @@ func TestReferencesResolveForeignKeyColumns(t *testing.T) {
 
 func TestReferencesResolveSchemaConstraintColumns(t *testing.T) {
 	const uri = "file:///schema.chik"
-	const source = `database {
-  profile: "postgresql"
-  tables {
-    other { columns { title: { type: string } } }
-    posts {
-      columns {
-        id: { type: id }
-        slug: { type: string }
-        parent: { type: id }
-        title: { type: string, default: { kind: string, literal: "title" } }
-        note: { type: string }
-      }
-      primary_key: ["id"]
-      unique { by_slug { columns: ["slug"] } }
-      indexes { by_parent { columns: ["parent"], unique: false } }
-      checks {
-        title_present { column: title, non_blank: true }
-        note_present { all: [{ column: note, non_blank: true }] }
+	const source = `databases {
+  main {
+    profile: postgresql
+    tables {
+      other { columns { title: { type: string } } }
+      posts {
+        columns {
+          id: { type: id }
+          slug: { type: string }
+          parent: { type: id }
+          title: { type: string, default: { kind: string, literal: "title" } }
+          note: { type: string }
+        }
+        primary_key: ["id"]
+        unique { by_slug { columns: ["slug"] } }
+        indexes { by_parent { columns: ["parent"], unique: false } }
+        checks {
+          title_present { column: title, non_blank: true }
+          note_present { all: [{ column: note, non_blank: true }] }
+        }
       }
     }
   }
@@ -274,11 +278,11 @@ func TestReferencesResolveSchemaConstraintColumns(t *testing.T) {
 		useLine  int
 		spelling string
 	}{
-		{"id", 6, 12, `"id"`},
-		{"slug", 7, 13, `"slug"`},
-		{"parent", 8, 14, `"parent"`},
-		{"title", 9, 16, "title,"},
-		{"note", 10, 17, "note,"},
+		{"id", 7, 13, `"id"`},
+		{"slug", 8, 14, `"slug"`},
+		{"parent", 9, 15, `"parent"`},
+		{"title", 10, 17, "title,"},
+		{"note", 11, 18, "note,"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			declColumn := strings.Index(lines[tc.declLine], tc.name+":")
@@ -307,8 +311,8 @@ func TestReferencesResolveSchemaConstraintColumns(t *testing.T) {
 			}
 		})
 	}
-	literal := strings.Index(lines[9], `"title"`)
-	if found := locations(t, run(t, open, request("textDocument/definition", uri, 9, literal+1, false))); len(found) != 0 {
+	literal := strings.Index(lines[10], `"title"`)
+	if found := locations(t, run(t, open, request("textDocument/definition", uri, 10, literal+1, false))); len(found) != 0 {
 		t.Errorf("default literal resolved to %+v", found)
 	}
 }

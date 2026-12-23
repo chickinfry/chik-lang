@@ -68,11 +68,11 @@ func indexOf(haystack, needle string) int {
 // author wrote.
 func TestFormatDoesNotAddTrailingComma(t *testing.T) {
 	for _, source := range []string{
-		"project {\n  name: \"demo\"\n  server: \"typescript\"\n}\n",
-		"project {\n     name:   \"demo\"\n  server: \"typescript\"\n}\n",
+		"project {\n  name: \"demo\"\n  server: typescript\n}\n",
+		"project {\n     name:   \"demo\"\n  server: typescript\n}\n",
 	} {
 		got := Format(Parse("chik/project.chik", source))
-		want := "project {\n  name: \"demo\"\n  server: \"typescript\"\n}\n"
+		want := "project {\n  name: \"demo\"\n  server: typescript\n}\n"
 		if got != want {
 			t.Fatalf("format(%q) = %q, want %q", source, got, want)
 		}
@@ -97,8 +97,8 @@ func TestFormatPutsSemicolonSeparatedEntriesOnTheirOwnLines(t *testing.T) {
 		{
 			name:   "one block",
 			path:   "chik/project.chik",
-			source: "project { name: \"demo\"; server: \"typescript\" }\n",
-			want:   "project {\n  name: \"demo\"\n  server: \"typescript\"\n}\n",
+			source: "project { name: \"demo\"; server: typescript }\n",
+			want:   "project {\n  name: \"demo\"\n  server: typescript\n}\n",
 		},
 		{
 			name:   "nested blocks",
@@ -109,8 +109,8 @@ func TestFormatPutsSemicolonSeparatedEntriesOnTheirOwnLines(t *testing.T) {
 		{
 			name:   "inside a multi-line block",
 			path:   "chik/project.chik",
-			source: "project {\n  name: \"demo\"; server: \"typescript\"\n}\n",
-			want:   "project {\n  name: \"demo\"\n  server: \"typescript\"\n}\n",
+			source: "project {\n  name: \"demo\"; server: typescript\n}\n",
+			want:   "project {\n  name: \"demo\"\n  server: typescript\n}\n",
 		},
 	} {
 		t.Run(c.name, func(t *testing.T) {

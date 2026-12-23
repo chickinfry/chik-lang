@@ -176,7 +176,7 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 		if server := fields(generation["server"]); server != nil {
 			out.WriteString(commentFor(generation["server"], "language", "    "))
 			if language, ok := scalar(server["language"]); ok {
-				fmt.Fprintf(&out, "  server: %q\n", language)
+				fmt.Fprintf(&out, "  server: %s\n", language)
 			}
 			out.WriteString(commentFor(generation["server"], "secrets", "  "))
 			if secrets := server["secrets"]; secrets != nil && secrets.Kind == yaml.SequenceNode {
@@ -185,33 +185,44 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 		}
 		out.WriteString(commentFor(top["generation"].node, "clients", "  "))
 		if clients := generation["clients"]; clients != nil && clients.Kind == yaml.SequenceNode {
-			fmt.Fprintf(&out, "  clients: %s\n", quoteList(clients))
+			fmt.Fprintf(&out, "  clients: %s\n", bareList(clients))
 		}
 	}
 	out.WriteString(commentFor(mapping, "storage", "  "))
 	if storage := top["storage"].node; storage != nil && storage.Kind == yaml.MappingNode {
 		var names []string
 		for _, entry := range pairs(storage) {
-			names = append(names, fmt.Sprintf("%s: %q", entry.name, entry.node.Value))
+			names = append(names, fmt.Sprintf("%s: %s", entry.name, entry.node.Value))
 		}
 		if len(names) != 0 {
 			fmt.Fprintf(&out, "  storage: { %s }\n", strings.Join(names, ", "))
 		}
 	}
-	for _, name := range []string{"kv", "ai"} {
-		if diagnostic := writeProjectEntry(&out, top[name], "", "  "); diagnostic != nil {
-			return "", []Diagnostic{*diagnostic}
-		}
+	if diagnostic := writeProjectEntry(&out, top["kv"], "", "  ", true); diagnostic != nil {
+		return "", []Diagnostic{*diagnostic}
+	}
+	if diagnostic := writeProjectEntry(&out, top["ai"], "", "  ", false); diagnostic != nil {
+		return "", []Diagnostic{*diagnostic}
 	}
 	out.WriteString(commentFor(mapping, "vault", "  "))
-	if vault, ok := scalar(top["vault"].node); ok && vault != "" {
-		fmt.Fprintf(&out, "  vault: %q\n", vault)
+	if vaultNode := top["vault"].node; vaultNode != nil {
+		if vaultNode.Kind == yaml.MappingNode {
+			var names []string
+			for _, entry := range pairs(vaultNode) {
+				names = append(names, fmt.Sprintf("%s: %s", entry.name, entry.node.Value))
+			}
+			if len(names) != 0 {
+				fmt.Fprintf(&out, "  vault: { %s }\n", strings.Join(names, ", "))
+			}
+		} else if vault, ok := scalar(vaultNode); ok && vault != "" {
+			fmt.Fprintf(&out, "  vault: %s\n", vault)
+		}
 	}
 	// realtime is a project key in .chik. In YAML it sits beside project, so a
 	// reader comparing the two files sees the same setting under the same name.
 	out.WriteString(commentFor(mapping, "realtime", "  "))
 	if realtime, ok := scalar(top["realtime"].node); ok && realtime != "" {
-		fmt.Fprintf(&out, "  realtime: %q\n", realtime)
+		fmt.Fprintf(&out, "  realtime: %s\n", realtime)
 	}
 	out.WriteString(commentFor(mapping, "web_push", "  "))
 	if node := top["web_push"].node; node != nil {
@@ -221,7 +232,7 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 		}
 		fmt.Fprintf(&out, "  web_push: %t\n", value)
 	}
-	if diagnostic := writeProjectEntry(&out, top["capabilities"], "", "  "); diagnostic != nil {
+	if diagnostic := writeProjectEntry(&out, top["capabilities"], "", "  ", true); diagnostic != nil {
 		return "", []Diagnostic{*diagnostic}
 	}
 	out.WriteString("}\n")
@@ -231,7 +242,7 @@ func convertProject(mapping *yaml.Node) (string, []Diagnostic) {
 // writeProjectEntry writes a validated project mapping or string field. YAML
 // attaches a comment after a block key to the key, and one after a flow value
 // to the value. A .chik mapping has a place for each on its opening and closing lines.
-func writeProjectEntry(out *strings.Builder, entry pair, parent, indent string) *Diagnostic {
+func writeProjectEntry(out *strings.Builder, entry pair, parent, indent string, bareValues bool) *Diagnostic {
 	if entry.node == nil {
 		return nil
 	}
@@ -245,7 +256,7 @@ func writeProjectEntry(out *strings.Builder, entry pair, parent, indent string) 
 		fmt.Fprintf(out, "%s%s: {%s\n", indent, entry.name, trailingComment(entry.key))
 		out.WriteString(commentLines(entry.node, inner))
 		for _, child := range pairs(entry.node) {
-			if diagnostic := writeProjectEntry(out, child, path, inner); diagnostic != nil {
+			if diagnostic := writeProjectEntry(out, child, path, inner, bareValues); diagnostic != nil {
 				return diagnostic
 			}
 		}
@@ -258,17 +269,35 @@ func writeProjectEntry(out *strings.Builder, entry pair, parent, indent string) 
 		out.WriteString(indent + strings.TrimPrefix(comment, " ") + "\n")
 	}
 	out.WriteString(commentLines(entry.node, indent))
-	value, err := json.Marshal(entry.node.Value)
-	if err != nil {
-		return &Diagnostic{
-			Code: CodeConvertUnsupported, Severity: "error", Path: path,
-			Message: "cannot quote the project field: " + err.Error(),
+	var value string
+	if bareValues {
+		value = entry.node.Value
+	} else {
+		encoded, err := json.Marshal(entry.node.Value)
+		if err != nil {
+			return &Diagnostic{
+				Code: CodeConvertUnsupported, Severity: "error", Path: path,
+				Message: "cannot quote the project field: " + err.Error(),
+			}
 		}
+		value = string(encoded)
 	}
 	fmt.Fprintf(out, "%s%s: %s%s%s\n", indent, entry.name, value, comma, trailingComment(entry.node))
 	out.WriteString(footComments(entry.key, indent))
 	out.WriteString(footComments(entry.node, indent))
 	return nil
+}
+
+func bareList(node *yaml.Node) string {
+	values := make([]string, 0, len(node.Content))
+	for _, item := range node.Content {
+		if value, ok := scalar(item); ok {
+			values = append(values, value)
+		} else {
+			values = append(values, inlineValue(item))
+		}
+	}
+	return "[" + strings.Join(values, ", ") + "]"
 }
 
 func quoteList(node *yaml.Node) string {
@@ -289,48 +318,50 @@ func convertSchema(mapping *yaml.Node) (string, []Diagnostic) {
 	top := fields(database)
 	var out strings.Builder
 	out.WriteString(commentFor(mapping, "database", ""))
-	out.WriteString("database {\n")
-	out.WriteString(commentFor(database, "profile", "  "))
+	out.WriteString("databases {\n")
+	out.WriteString("  main {\n")
+	out.WriteString(commentFor(database, "profile", "    "))
 	if profile, ok := scalar(top["profile"]); ok {
-		fmt.Fprintf(&out, "  profile: %q\n", profile)
+		fmt.Fprintf(&out, "    profile: %s\n", profile)
 	}
-	out.WriteString(commentFor(database, "tables", "  "))
+	out.WriteString(commentFor(database, "tables", "    "))
 	if tables := top["tables"]; tables != nil && tables.Kind == yaml.MappingNode {
-		out.WriteString("  tables {\n")
+		out.WriteString("    tables {\n")
 		for _, table := range pairs(tables) {
-			out.WriteString(commentLines(table.key, "    "))
-			fmt.Fprintf(&out, "    %s {\n", table.name)
+			out.WriteString(commentLines(table.key, "      "))
+			fmt.Fprintf(&out, "      %s {\n", table.name)
 			body := fields(table.node)
-			out.WriteString(commentFor(table.node, "columns", "      "))
+			out.WriteString(commentFor(table.node, "columns", "        "))
 			if columns := body["columns"]; columns != nil {
-				out.WriteString("      columns {\n")
+				out.WriteString("        columns {\n")
 				for _, column := range pairs(columns) {
-					out.WriteString(commentLines(column.key, "        "))
-					fmt.Fprintf(&out, "        %s: %s\n", column.name, convertColumn(column.node))
+					out.WriteString(commentLines(column.key, "          "))
+					fmt.Fprintf(&out, "          %s: %s\n", column.name, convertColumn(column.node))
 				}
-				out.WriteString("      }\n")
+				out.WriteString("        }\n")
 			}
-			out.WriteString(commentFor(table.node, "primary_key", "      "))
+			out.WriteString(commentFor(table.node, "primary_key", "        "))
 			if key := body["primary_key"]; key != nil {
-				fmt.Fprintf(&out, "      primary_key: %s\n", quoteList(key))
+				fmt.Fprintf(&out, "        primary_key: %s\n", quoteList(key))
 			}
 			for _, group := range []string{"unique", "foreign_keys", "indexes", "checks"} {
 				node := body[group]
 				if node == nil {
 					continue
 				}
-				out.WriteString(commentFor(table.node, group, "      "))
-				fmt.Fprintf(&out, "      %s {\n", group)
+				out.WriteString(commentFor(table.node, group, "        "))
+				fmt.Fprintf(&out, "        %s {\n", group)
 				for _, entry := range pairs(node) {
-					out.WriteString(commentLines(entry.key, "        "))
-					writeTableKey(&out, entry, "        ")
+					out.WriteString(commentLines(entry.key, "          "))
+					writeTableKey(&out, entry, "          ")
 				}
-				out.WriteString("      }\n")
+				out.WriteString("        }\n")
 			}
-			out.WriteString("    }\n")
+			out.WriteString("      }\n")
 		}
-		out.WriteString("  }\n")
+		out.WriteString("    }\n")
 	}
+	out.WriteString("  }\n")
 	out.WriteString("}\n")
 	return out.String(), nil
 }
@@ -481,19 +512,70 @@ func convertAuth(mapping *yaml.Node) (string, []Diagnostic) {
 	out.WriteString("auth {\n")
 	for _, entry := range pairs(auth) {
 		out.WriteString(commentLines(entry.key, "  "))
-		switch entry.node.Kind {
-		case yaml.SequenceNode:
-			fmt.Fprintf(&out, "  %s: %s\n", entry.name, quoteList(entry.node))
-		case yaml.MappingNode:
-			out.WriteString("  " + entry.name + ": {\n")
+		switch entry.name {
+		case "methods":
+			fmt.Fprintf(&out, "  %s: %s\n", entry.name, bareList(entry.node))
+		case "account_linking", "signup":
+			if value, ok := scalar(entry.node); ok {
+				fmt.Fprintf(&out, "  %s: %s\n", entry.name, value)
+			}
+		case "email":
+			out.WriteString("  email: {\n")
 			for _, inner := range pairs(entry.node) {
 				out.WriteString(commentLines(inner.key, "    "))
+				if (inner.name == "verification" || inner.name == "transport") && inner.node.Kind == yaml.ScalarNode {
+					if value, ok := scalar(inner.node); ok {
+						fmt.Fprintf(&out, "    %s: %s,\n", inner.name, value)
+						continue
+					}
+				}
+				fmt.Fprintf(&out, "    %s,\n", inlinePair(inner))
+			}
+			out.WriteString("  }\n")
+		case "rate_limits":
+			out.WriteString("  rate_limits: {\n")
+			for _, inner := range pairs(entry.node) {
+				out.WriteString(commentLines(inner.key, "    "))
+				if inner.name == "signup" {
+					if inner.node.Kind == yaml.MappingNode {
+						var parts []string
+						for _, field := range pairs(inner.node) {
+							if field.name == "signal" {
+								if value, ok := scalar(field.node); ok {
+									parts = append(parts, "signal: "+value)
+									continue
+								}
+							}
+							if value := inlineValue(field.node); value != "" {
+								parts = append(parts, field.name+": "+value)
+							}
+						}
+						fmt.Fprintf(&out, "    signup: { %s },\n", strings.Join(parts, ", "))
+						continue
+					}
+					if value, ok := scalar(inner.node); ok {
+						fmt.Fprintf(&out, "    signup: %s,\n", value)
+						continue
+					}
+				}
 				fmt.Fprintf(&out, "    %s,\n", inlinePair(inner))
 			}
 			out.WriteString("  }\n")
 		default:
-			if value, ok := literal(entry.node); ok {
-				fmt.Fprintf(&out, "  %s: %s\n", entry.name, value)
+			switch entry.node.Kind {
+			case yaml.SequenceNode:
+				fmt.Fprintf(&out, "  %s: %s\n", entry.name, quoteList(entry.node))
+			case yaml.MappingNode:
+				out.WriteString("  " + entry.name + ": {\n")
+				for _, inner := range pairs(entry.node) {
+					out.WriteString(commentLines(inner.key, "    "))
+					fmt.Fprintf(&out, "    %s,\n", inlinePair(inner))
+				}
+				out.WriteString("  }\n")
+			default:
+				if value, ok := literal(entry.node); ok {
+					fmt.Fprintf(&out, "  %s: %s\n", entry.name, value)
+				}
 			}
 		}
 	}
@@ -525,7 +607,19 @@ func convertClients(mapping *yaml.Node) (string, []Diagnostic) {
 	out.WriteString("clients {\n")
 	for _, entry := range pairs(clients) {
 		out.WriteString(commentLines(entry.key, "  "))
-		fmt.Fprintf(&out, "  %s: { %s }\n", entry.name, inlineMapping(entry.node))
+		var parts []string
+		for _, field := range pairs(entry.node) {
+			if (field.name == "template" || field.name == "api") && field.node.Kind == yaml.ScalarNode {
+				if value, ok := scalar(field.node); ok {
+					parts = append(parts, field.name+": "+value)
+					continue
+				}
+			}
+			if value := inlineValue(field.node); value != "" {
+				parts = append(parts, field.name+": "+value)
+			}
+		}
+		fmt.Fprintf(&out, "  %s: { %s }\n", entry.name, strings.Join(parts, ", "))
 	}
 	out.WriteString("}\n")
 	return out.String(), nil
@@ -552,10 +646,16 @@ func convertExtensions(mapping *yaml.Node) (string, []Diagnostic) {
 		return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Message: "extensions is missing"}}
 	}
 	var entries []string
-	for _, item := range extensions.Content {
-		id, _ := scalar(fields(item)["id"])
-		name := capabilityName(id)
-		entries = append(entries, fmt.Sprintf("%s: %q", name, id))
+	for index, item := range extensions.Content {
+		id, ok := scalar(fields(item)["id"])
+		if !ok || !IsEnumValue("project.capabilities", id) {
+			return "", []Diagnostic{{
+				Code: CodeConvertUnsupported, Severity: "error",
+				Path:    fmt.Sprintf("extensions[%d].id", index),
+				Message: fmt.Sprintf("unknown capability %q", id),
+			}}
+		}
+		entries = append(entries, fmt.Sprintf("%s: %s", capabilityName(id), id))
 	}
 	return "  capabilities: { " + strings.Join(entries, ", ") + " }\n", nil
 }
@@ -563,7 +663,7 @@ func convertExtensions(mapping *yaml.Node) (string, []Diagnostic) {
 // capabilityName is the author-facing key for a capability identifier.
 func capabilityName(id string) string {
 	switch id {
-	case "platform/control-plane":
+	case "control-plane":
 		return "control_plane"
 	}
 	return strings.NewReplacer("/", "_", "-", "_").Replace(id)
@@ -737,10 +837,10 @@ func convertAnalytics(mapping *yaml.Node) (string, []Diagnostic) {
 				fmt.Fprintf(&out, "    events: %t\n", b)
 			case "consent":
 				value, ok := scalar(entry.node)
-				if !ok || entry.node.Tag != "!!str" || (value != "required" && value != "granted") {
-					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection.consent", Message: `collection.consent must be "required" or "granted"`}}
+				if !ok || entry.node.Tag != "!!str" || !IsEnumValue("analytics.collection.consent", value) {
+					return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection.consent", Message: "collection.consent must be required or granted"}}
 				}
-				fmt.Fprintf(&out, "    consent: %q\n", value)
+				fmt.Fprintf(&out, "    consent: %s\n", value)
 			default:
 				return "", []Diagnostic{{Code: CodeConvertUnsupported, Severity: "error", Path: "collection." + entry.name, Message: fmt.Sprintf("unknown collection key %q", entry.name)}}
 			}
@@ -904,6 +1004,12 @@ func convertSurveySettings(out *strings.Builder, node *yaml.Node, path, indent s
 			}
 			out.WriteString(indent + "]\n")
 			continue
+		}
+		if !survey && entry.name == "type" {
+			if text, ok := scalar(entry.node); ok && entry.node.Tag == "!!str" {
+				fmt.Fprintf(out, "%stype: %s\n", indent, text)
+				continue
+			}
 		}
 		value, ok := surveyLiteral(entry.node)
 		if !ok {

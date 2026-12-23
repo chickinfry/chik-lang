@@ -16,7 +16,7 @@ func RoleForPath(path string) string {
 	case path == "project.name", path == "storage", hasPrefix(path, "storage."), path == "vault",
 		path == "realtime", path == "web_push", hasPrefix(path, "generation."):
 		return "project"
-	case path == "database", hasPrefix(path, "database."):
+	case path == "database", hasPrefix(path, "database."), path == "databases", hasPrefix(path, "databases."):
 		return "schema"
 	case path == "streams", hasPrefix(path, "streams."):
 		return "streams"

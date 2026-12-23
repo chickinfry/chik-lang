@@ -87,8 +87,8 @@ func TestEditDeletesOnlyTheInlineUnit(t *testing.T) {
 
 func TestEditDeletesOnlyTheScalarPolicy(t *testing.T) {
 	source := `auth {
-  methods: [password]
-  signup: "open"; /* Keep the session policy. */ session: { idle: "1h" }
+  methods: [email-password]
+  signup: open; /* Keep the session policy. */ session: { idle: "1h" }
 }
 `
 	file := Parse("chik/auth.chik", source)
@@ -99,7 +99,7 @@ func TestEditDeletesOnlyTheScalarPolicy(t *testing.T) {
 	if len(result.Diagnostics) != 0 {
 		t.Fatalf("delete: %+v", result.Diagnostics)
 	}
-	for _, want := range []string{"methods: [password]", "/* Keep the session policy. */", "session: {", `idle: "1h"`} {
+	for _, want := range []string{"methods: [email-password]", "/* Keep the session policy. */", "session: {", `idle: "1h"`} {
 		if !strings.Contains(result.Source, want) {
 			t.Fatalf("source lacks %q:\n%s", want, result.Source)
 		}
@@ -126,12 +126,12 @@ func TestEditDeletesAnOperationWithARecordInput(t *testing.T) {
 }
 
 func TestEditDeletesACommaSeparatedColumn(t *testing.T) {
-	source := "database { tables { posts { columns { /* keep */ title: { type: string }, id: { type: id } } } } }"
+	source := "databases { main { tables { posts { columns { /* keep */ title: { type: string }, id: { type: id } } } } } }"
 	parsed := Parse("chik/schema.chik", source)
 	if len(parsed.Diagnostics) != 0 {
 		t.Fatalf("fixture: %+v", parsed.Diagnostics)
 	}
-	result := Edit(parsed, []Change{{Path: "database.tables.posts.columns.title"}})
+	result := Edit(parsed, []Change{{Path: "databases.main.tables.posts.columns.title"}})
 	if len(result.Diagnostics) != 0 {
 		t.Fatalf("delete: %+v", result.Diagnostics)
 	}

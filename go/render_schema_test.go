@@ -9,20 +9,22 @@ import (
 // their shape. Writing them as nested maps lost the key name and produced YAML
 // the compiler could not parse.
 func TestSchemaTableKeysSurviveRendering(t *testing.T) {
-	source := `database {
-  profile: "postgresql"
-  tables {
-    posts {
-      columns {
-        id: { type: id }
-        title: { type: string }
-      }
-      primary_key: ["id"]
-      unique {
-        by_title { columns: ["title"] }
-      }
-      indexes {
-        recent { columns: ["title"], unique: false }
+	source := `databases {
+  main {
+    profile: postgresql
+    tables {
+      posts {
+        columns {
+          id: { type: id }
+          title: { type: string }
+        }
+        primary_key: ["id"]
+        unique {
+          by_title { columns: ["title"] }
+        }
+        indexes {
+          recent { columns: ["title"], unique: false }
+        }
       }
     }
   }
@@ -59,27 +61,29 @@ func TestSchemaTableKeysSurviveRendering(t *testing.T) {
 // and any hold predicates, and rendering every item of a list as a quoted
 // string turned them into lists of empty strings that the compiler rejects.
 func TestSchemaNestedChecksSurviveRendering(t *testing.T) {
-	source := `database {
-  profile: "postgresql"
-  tables {
-    ledger {
-      columns {
-        id: { type: id }
-        direction: { type: integer }
-        status: { type: string }
-        closed_at: { type: timestamp }
-      }
-      checks {
-        direction_values { column: "direction", in: [-1, 1] }
-        direction_valid {
-          any: [
-            { column: "direction", eq: { value: -1 } },
-            { all: [{ column: "direction", eq: { value: 1 } }, { column: "status", non_blank: true }] },
-          ],
+	source := `databases {
+  main {
+    profile: postgresql
+    tables {
+      ledger {
+        columns {
+          id: { type: id }
+          direction: { type: integer }
+          status: { type: string }
+          closed_at: { type: timestamp }
         }
-        period {
-          when: { column: "status", ne: { value: "closed" } }
-          then: { all: [{ column: "closed_at", is_null: true }] }
+        checks {
+          direction_values { column: "direction", in: [-1, 1] }
+          direction_valid {
+            any: [
+              { column: "direction", eq: { value: -1 } },
+              { all: [{ column: "direction", eq: { value: 1 } }, { column: "status", non_blank: true }] },
+            ],
+          }
+          period {
+            when: { column: "status", ne: { value: "closed" } }
+            then: { all: [{ column: "closed_at", is_null: true }] }
+          }
         }
       }
     }

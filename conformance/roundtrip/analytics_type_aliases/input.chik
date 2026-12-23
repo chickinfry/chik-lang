@@ -8,7 +8,7 @@ types {
 analytics {
   collection {
     events: true
-    consent: "required"
+    consent: required
   }
   events {
     order_paid {

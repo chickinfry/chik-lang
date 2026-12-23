@@ -124,6 +124,13 @@ try {
   } else if (parse(retiredCase).status === 0) {
     failures.push("the retired extensions block still parses, so the grammar accepts a file the language refuses");
   }
+
+  const retiredDatabase = join(corpus, "errors", "database_block_is_retired", "input.chik");
+  if (!existsSync(retiredDatabase)) {
+    failures.push("conformance/errors/database_block_is_retired is missing, so nothing pins the retired database keyword");
+  } else if (parse(retiredDatabase).status === 0) {
+    failures.push("the retired database block still parses, so the grammar accepts a file the language refuses");
+  }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

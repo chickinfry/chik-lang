@@ -342,7 +342,7 @@ func declarationPaths(file *File) map[string]unit {
 				}
 			}
 		case NodeSchemaBlock:
-			nested(add, "database", block.Children)
+			nested(add, "databases", block.Children)
 		case NodeStreamsBlock:
 			add("streams", block)
 			for _, stream := range block.Children {

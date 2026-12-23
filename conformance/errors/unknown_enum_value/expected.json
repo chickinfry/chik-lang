@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0303",
+      "severity": "error",
+      "path": "databases.main.profile",
+      "range": {
+        "start": {"line": 3, "column": 14},
+        "end": {"line": 3, "column": 19}
+      }
+    }
+  ]
+}

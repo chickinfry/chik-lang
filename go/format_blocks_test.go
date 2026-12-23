@@ -7,7 +7,7 @@ import "testing"
 // declaration could not be parsed back. A record takes the comma; a block body
 // ends with a line break.
 func TestFormattedBlockBodyHasNoTrailingComma(t *testing.T) {
-	source := "auth {\n  methods: [\"email-password\"]\n  browser_session: false\n}\n"
+	source := "auth {\n  methods: [email-password]\n  browser_session: false\n}\n"
 	got := Format(Parse("chik/auth.chik", source))
 	if got != source {
 		t.Fatalf("formatted =\n%s\nwant:\n%s", got, source)
@@ -34,8 +34,8 @@ func TestFormattedMultiLineListKeepsTrailingComma(t *testing.T) {
 	cases := []struct{ name, source, want string }{
 		{
 			"list",
-			"auth {\n  methods: [\n    \"email-password\"\n  ]\n}\n",
-			"auth {\n  methods: [\n    \"email-password\",\n  ]\n}\n",
+			"auth {\n  methods: [\n    email-password\n  ]\n}\n",
+			"auth {\n  methods: [\n    email-password,\n  ]\n}\n",
 		},
 		{
 			"parameters",
@@ -44,8 +44,8 @@ func TestFormattedMultiLineListKeepsTrailingComma(t *testing.T) {
 		},
 		{
 			"list beside a block entry",
-			"auth {\n  methods: [\n    \"email-password\"\n  ]\n  browser_session: false\n}\n",
-			"auth {\n  methods: [\n    \"email-password\",\n  ]\n  browser_session: false\n}\n",
+			"auth {\n  methods: [\n    email-password\n  ]\n  browser_session: false\n}\n",
+			"auth {\n  methods: [\n    email-password,\n  ]\n  browser_session: false\n}\n",
 		},
 	}
 	for _, test := range cases {

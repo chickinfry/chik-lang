@@ -1,5 +1,5 @@
 project {
   name: "shop"
-  server: "go"
-  clients: ["go", "typescript"]
+  server: go
+  clients: [go, typescript]
 }

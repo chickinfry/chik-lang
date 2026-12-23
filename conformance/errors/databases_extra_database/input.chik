@@ -1,0 +1,8 @@
+databases {
+  main {
+    profile: postgresql
+  }
+  analytics {
+    profile: postgresql
+  }
+}

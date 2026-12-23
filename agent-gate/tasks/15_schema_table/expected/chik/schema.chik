@@ -1,11 +1,13 @@
-database {
-  profile: "postgresql"
-  tables {
-    posts {
-      columns {
-        id: { type: id, primary_key: true }
-        title: { type: string }
+databases {
+  main {
+      profile: postgresql
+      tables {
+        posts {
+          columns {
+            id: { type: id, primary_key: true }
+            title: { type: string }
+          }
+        }
       }
-    }
   }
 }

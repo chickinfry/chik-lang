@@ -13,7 +13,7 @@ surveys {
     }
     questions {
       recommend {
-        type: "score"
+        type: score
         question: { en: "How likely are you to recommend this product?", fr: "Recommanderiez-vous ce produit ?" }
         labels: [
           { en: "Not likely", fr: "Peu probable" },
@@ -21,7 +21,7 @@ surveys {
         ]
       }
       heard_from {
-        type: "choice"
+        type: choice
         question: { en: "How did you first hear about us?", fr: "Comment nous avez-vous connus ?" }
         choices: [
           { value: "friend", label: { en: "Friend or colleague", fr: "Un proche" } },
@@ -30,7 +30,7 @@ surveys {
         ]
       }
       comment {
-        type: "text"
+        type: text
         question: { en: "Anything else?", fr: "Autre chose ?" }
       }
     }
@@ -39,7 +39,7 @@ surveys {
     locales: ["en"]
     questions {
       goal {
-        type: "text"
+        type: text
         required: true
         question: { en: "What do you want to make first?" }
       }

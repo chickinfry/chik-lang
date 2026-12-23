@@ -13,6 +13,7 @@
     { "include": "#numbers" },
     { "include": "#booleans" },
     { "include": "#field" },
+    { "include": "#list" },
     { "include": "#punctuation" }
   ],
   "repository": {
@@ -50,7 +51,7 @@
         },
         {
           "name": "keyword.other.role.chik",
-          "match": "\\b(project|database|auth|clients|jobs|streams|analytics|surveys)\\b"
+          "match": "\\b(project|databases|auth|clients|jobs|streams|analytics|surveys)\\b(?!\\s*:)"
         }
       ]
     },
@@ -93,7 +94,7 @@
     "field": {
       "patterns": [
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*((?!true\\b|false\\b|null\\b)[A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*((?!(?:true|false|null)(?![A-Za-z0-9_-]))[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)",
           "captures": {
             "1": { "name": "variable.other.property.chik" },
             "2": { "name": "support.type.chik" }
@@ -129,6 +130,29 @@
           "name": "constant.language.boolean.chik",
           "match": "\\b(true|false|null)\\b"
         }
+      ]
+    },
+    "list": {
+      "begin": "\\[",
+      "beginCaptures": {
+        "0": { "name": "punctuation.section.chik" }
+      },
+      "end": "\\]",
+      "endCaptures": {
+        "0": { "name": "punctuation.section.chik" }
+      },
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#strings" },
+        { "include": "#numbers" },
+        { "include": "#booleans" },
+        { "include": "#list" },
+        { "include": "#field" },
+        {
+          "name": "support.type.chik",
+          "match": "\\b(?!(?:true|false|null)(?![A-Za-z0-9_-]))[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*"
+        },
+        { "include": "#punctuation" }
       ]
     },
     "punctuation": {

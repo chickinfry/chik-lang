@@ -1,10 +1,12 @@
-database {
-  profile: "postgresql"
-  tables {
-    posts {
-      columns {
-        id: { type: id, primary_key: true, default: { kind: uuid } }
+databases {
+  main {
+      profile: postgresql
+      tables {
+        posts {
+          columns {
+            id: { type: id, primary_key: true, default: { kind: uuid } }
+          }
+        }
       }
-    }
   }
 }

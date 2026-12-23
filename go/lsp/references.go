@@ -12,9 +12,10 @@ import (
 )
 
 type semanticName struct {
-	kind  chiklang.NodeKind
-	name  string
-	table string
+	kind     chiklang.NodeKind
+	name     string
+	database string
+	table    string
 }
 
 type semanticDocument struct {
@@ -84,8 +85,10 @@ func newSemanticDocument(doc *document) *semanticDocument {
 			(strings.HasPrefix(node.Path, "types.") || strings.HasPrefix(node.Path, "services.") || strings.HasPrefix(node.Path, "streams.") || strings.HasPrefix(node.Path, "events.")) {
 			parsed.uses[node.Range.Start] = semanticName{kind: chiklang.NodeTypeRef, name: node.Name}
 		}
-		if node.Kind == chiklang.NodeEntry && strings.HasPrefix(node.Path, "database.tables.") {
-			parsed.schemaUses(node, strings.Split(node.Path, "."))
+		if node.Kind == chiklang.NodeEntry {
+			if db, parts, ok := schemaTablePath(node.Path); ok {
+				parsed.schemaUses(node, db, parts)
+			}
 		}
 		for _, child := range node.Children {
 			visit(child)
@@ -95,28 +98,38 @@ func newSemanticDocument(doc *document) *semanticDocument {
 	return parsed
 }
 
-func (d *semanticDocument) schemaUses(node *chiklang.Node, parts []string) {
+// schemaTablePath splits "databases.<db>.tables.<rest...>" into the database
+// name and the trailing segments starting with "tables".
+func schemaTablePath(path string) (string, []string, bool) {
+	parts := strings.Split(path, ".")
+	if len(parts) < 4 || parts[0] != "databases" || parts[2] != "tables" {
+		return "", nil, false
+	}
+	return parts[1], parts[2:], true
+}
+
+func (d *semanticDocument) schemaUses(node *chiklang.Node, db string, parts []string) {
 	switch {
-	case len(parts) == 4 && parts[3] == "primary_key":
-		d.columnUses(node, parts[2])
-	case len(parts) == 5 && parts[3] == "foreign_keys":
-		d.foreignKeyUses(node, parts[2])
-	case len(parts) == 5 && (parts[3] == "unique" || parts[3] == "indexes"):
-		d.columnUses(entryField(node, "columns"), parts[2])
-	case len(parts) >= 6 && parts[3] == "checks" && node.Name == "column" && len(node.Children) == 1:
-		for _, field := range parts[5 : len(parts)-1] {
+	case len(parts) == 3 && parts[2] == "primary_key":
+		d.columnUses(node, db, parts[1])
+	case len(parts) == 4 && parts[2] == "foreign_keys":
+		d.foreignKeyUses(node, db, parts[1])
+	case len(parts) == 4 && (parts[2] == "unique" || parts[2] == "indexes"):
+		d.columnUses(entryField(node, "columns"), db, parts[1])
+	case len(parts) >= 5 && parts[2] == "checks" && node.Name == "column" && len(node.Children) == 1:
+		for _, field := range parts[4 : len(parts)-1] {
 			switch field {
 			case "all", "any", "not", "when", "then":
 			default:
 				return
 			}
 		}
-		d.columnUse(node.Children[0], parts[2])
+		d.columnUse(node.Children[0], db, parts[1])
 	}
 }
 
-func (d *semanticDocument) foreignKeyUses(key *chiklang.Node, sourceTable string) {
-	d.columnUses(entryField(key, "columns"), sourceTable)
+func (d *semanticDocument) foreignKeyUses(key *chiklang.Node, db, sourceTable string) {
+	d.columnUses(entryField(key, "columns"), db, sourceTable)
 	reference := entryField(key, "references")
 	table := entryField(reference, "table")
 	if table == nil || len(table.Children) != 1 {
@@ -128,8 +141,8 @@ func (d *semanticDocument) foreignKeyUses(key *chiklang.Node, sourceTable string
 	}
 	token := value.Tokens[0]
 	if token.Kind == chiklang.String || token.Kind == chiklang.Ident {
-		d.uses[value.Range.Start] = semanticName{kind: chiklang.NodeTable, name: token.Text}
-		d.columnUses(entryField(reference, "columns"), token.Text)
+		d.uses[value.Range.Start] = semanticName{kind: chiklang.NodeTable, name: token.Text, database: db}
+		d.columnUses(entryField(reference, "columns"), db, token.Text)
 	}
 }
 
@@ -148,22 +161,22 @@ func entryField(entry *chiklang.Node, name string) *chiklang.Node {
 	return nil
 }
 
-func (d *semanticDocument) columnUses(entry *chiklang.Node, table string) {
+func (d *semanticDocument) columnUses(entry *chiklang.Node, db, table string) {
 	if entry == nil || len(entry.Children) != 1 || entry.Children[0].Kind != chiklang.NodeTypeList {
 		return
 	}
 	for _, value := range entry.Children[0].Children {
-		d.columnUse(value, table)
+		d.columnUse(value, db, table)
 	}
 }
 
-func (d *semanticDocument) columnUse(value *chiklang.Node, table string) {
+func (d *semanticDocument) columnUse(value *chiklang.Node, db, table string) {
 	if len(value.Tokens) != 1 {
 		return
 	}
 	token := value.Tokens[0]
 	if token.Kind == chiklang.String || token.Kind == chiklang.Ident {
-		d.uses[value.Range.Start] = semanticName{kind: chiklang.NodeColumn, name: token.Text, table: table}
+		d.uses[value.Range.Start] = semanticName{kind: chiklang.NodeColumn, name: token.Text, database: db, table: table}
 	}
 }
 
@@ -174,14 +187,15 @@ func (d *semanticDocument) declare(node *chiklang.Node, at chiklang.Pos, token c
 	location := d.location(token)
 	d.declarations[at] = location
 	name := semanticName{kind: node.Kind, name: node.Name}
-	if strings.HasPrefix(node.Path, "database.tables.") {
-		parts := strings.Split(node.Path, ".")
+	if db, parts, ok := schemaTablePath(node.Path); ok {
 		switch {
-		case len(parts) == 3:
+		case len(parts) == 2:
 			name.kind = chiklang.NodeTable
-		case len(parts) == 5 && parts[3] == "columns":
+			name.database = db
+		case len(parts) == 4 && parts[2] == "columns":
 			name.kind = chiklang.NodeColumn
-			name.table = parts[2]
+			name.database = db
+			name.table = parts[1]
 		}
 	}
 	if name.kind == chiklang.NodeTypeRef || name.kind == chiklang.NodeTable || name.kind == chiklang.NodeColumn {
