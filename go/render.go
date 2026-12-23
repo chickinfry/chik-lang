@@ -374,6 +374,9 @@ func renderSchema(file *File, out *strings.Builder, block *Node) error {
 			// A nested block's children are the tables themselves.
 			out.WriteString("  tables:\n")
 			for _, table := range entry.Children {
+				if isReservedTableName(table.Name) {
+					return entryError(file, table, fmt.Sprintf("table name %q is reserved", table.Name))
+				}
 				fmt.Fprintf(out, "    %s:\n", table.Name)
 				for _, group := range table.Children {
 					if group.Name == "columns" {
@@ -1228,10 +1231,17 @@ func jobInput(out *strings.Builder, node *Node) bool {
 		out.WriteString("]")
 		return true
 	case NodeTypeRef:
-		if len(node.Tokens) != 1 {
+		if len(node.Tokens) == 0 {
 			return false
 		}
 		token := node.Tokens[0]
+		if len(node.Tokens) > 1 {
+			if token.Kind == Ident && node.Name != "" {
+				fmt.Fprintf(out, "%q", node.Name)
+				return true
+			}
+			return false
+		}
 		switch token.Kind {
 		case String:
 			fmt.Fprintf(out, "%q", token.Text)

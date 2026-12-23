@@ -1,5 +1,5 @@
 project {
   name: "files"
-  server: "typescript"
-  storage: { assets: "s3" }
+  server: typescript
+  storage: { assets: s3 }
 }

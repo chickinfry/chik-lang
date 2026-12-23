@@ -1,11 +1,13 @@
-database {
-  profile: "postgresql"
-  tables {
-    notes {
-      columns {
-        id: { type: id, primary_key: true, default: { kind: uuid } }
-        body: { type: string, nullable: true }
+databases {
+  main {
+      profile: postgresql
+      tables {
+        notes {
+          columns {
+            id: { type: id, primary_key: true, default: { kind: uuid } }
+            body: { type: string, nullable: true }
+          }
+        }
       }
-    }
   }
 }

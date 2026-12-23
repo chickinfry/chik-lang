@@ -216,7 +216,7 @@ func joinLine(tokens []formatPiece) string {
 				inHyphenWord = false
 			}
 			hyphen := isHyphenWordJoin(previous.tokKind, previous.text, token.tokKind, token.text, next, adjacent, inHyphenWord)
-			if !hyphen && needsSpace(previous.text, token.text) {
+			if !hyphen && needsSpace(previous.text, token.text, inHyphenWord) {
 				out.WriteString(" ")
 			}
 			inHyphenWord = hyphen
@@ -246,10 +246,13 @@ func isHyphenWordJoin(prevKind Kind, prevText string, currKind Kind, currText, n
 	return false
 }
 
-func needsSpace(previous, current string) bool {
+func needsSpace(previous, current string, inHyphenWord bool) bool {
 	// "->" is two tokens and reads as one operator.
-	if previous == "-" || previous == "->" {
+	if previous == "->" {
 		return false
+	}
+	if previous == "-" {
+		return current != ">" && !inHyphenWord
 	}
 	if previous == ":" {
 		return true

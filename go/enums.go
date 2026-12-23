@@ -19,9 +19,10 @@ var enumValues = map[string][]string{
 	"project.realtime": {"chickinfry"},
 
 	// schema.chik
-	"databases.profile":      {"postgresql"},
-	"databases.column.type":  {"id", "string", "integer", "date", "timestamp"},
-	"databases.default.kind": {"uuid", "now", "today", "string", "integer"},
+	"databases.profile":         {"postgresql"},
+	"databases.column.type":     {"id", "string", "integer", "date", "timestamp"},
+	"databases.default.kind":    {"uuid", "now", "today", "string", "integer"},
+	"databases.references.auth": {"user"},
 
 	// clients.chik
 	"clients.template": {"typescript", "react", "expo", "web-typescript"},
@@ -98,16 +99,19 @@ func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
 		at = node.Range
 	}
 	if quoted, ok := stringValue(node); ok {
-		var message string
+		var message, help string
 		switch {
 		case IsEnumValue(key, quoted):
 			message = fmt.Sprintf("%s values are written without quotes; write %s instead of %q", fieldName, quoted, quoted)
+			help = fmt.Sprintf("remove the double quotes around %s", quoted)
 		case len(values) == 0:
 			message = fmt.Sprintf("unknown %s %q", fieldName, quoted)
+			help = "check the value and remove any double quotes"
 		default:
 			message = fmt.Sprintf("unknown %s %q; expected one of, without quotes: %s", fieldName, quoted, allowed)
+			help = fmt.Sprintf("remove the double quotes and choose one of: %s", allowed)
 		}
-		return &Diagnostic{Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at, Message: message}
+		return &Diagnostic{Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at, Message: message, Help: help}
 	}
 	if value, ok := enumValue(node); ok {
 		if IsEnumValue(key, value) {
@@ -117,22 +121,26 @@ func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
 			return &Diagnostic{
 				Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
 				Message: fmt.Sprintf("unknown %s %q", fieldName, value),
+				Help:    "check the value",
 			}
 		}
 		return &Diagnostic{
 			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
 			Message: fmt.Sprintf("unknown %s %q; expected one of: %s", fieldName, value, allowed),
+			Help:    fmt.Sprintf("choose one of: %s", allowed),
 		}
 	}
 	if len(values) == 0 {
 		return &Diagnostic{
 			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
 			Message: fmt.Sprintf("%s must be written without quotes", fieldName),
+			Help:    "write the value without quotes",
 		}
 	}
 	return &Diagnostic{
 		Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
 		Message: fmt.Sprintf("%s must be one of: %s", fieldName, allowed),
+		Help:    fmt.Sprintf("choose one of: %s", allowed),
 	}
 }
 

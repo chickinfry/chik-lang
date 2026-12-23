@@ -63,6 +63,8 @@ func checkConvertible(role string, node *yaml.Node, source []byte) []refusal {
 				for _, capability := range pairs(entry.node) {
 					if capability.key.Tag != "!!str" || !lowerSnake.MatchString(capability.name) || names[capability.name] || capability.node.Tag != "!!str" {
 						c.refuse("capabilities."+capability.name, "capabilities must map unique lower_snake_case names to strings")
+					} else if !IsEnumValue("project.capabilities", capability.node.Value) {
+						c.refuse("capabilities."+capability.name, fmt.Sprintf("unknown capability %q", capability.node.Value))
 					}
 					names[capability.name] = true
 				}

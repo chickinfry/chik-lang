@@ -1,0 +1,6 @@
+streams {
+  transaction {
+    retention_days: 30
+    fields: { id: id }
+  }
+}

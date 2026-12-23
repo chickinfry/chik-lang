@@ -1,5 +1,5 @@
 project {
   name: "gate"
-  server: "typescript"
-  clients: ["typescript"]
+  server: typescript
+  clients: [typescript]
 }
