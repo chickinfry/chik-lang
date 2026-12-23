@@ -254,4 +254,39 @@ func TestHyphenatedValuesAndEdgeCases(t *testing.T) {
 			t.Fatalf("error message must not list hidden csharp: %+v", bad.Diagnostics)
 		}
 	})
+
+	t.Run("project capabilities control-plane is unquoted and hidden", func(t *testing.T) {
+		src := "project {\n  name: \"demo\"\n  capabilities: { control_plane: control-plane }\n}\n"
+		file := Parse("chik/project.chik", src)
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("diagnostics: %+v", file.Diagnostics)
+		}
+		if got := Format(file); got != src {
+			t.Fatalf("Format mismatch:\nwant:\n%s\ngot:\n%s", src, got)
+		}
+		out, err := ToYAML(file)
+		if err != nil {
+			t.Fatalf("ToYAML failed: %v", err)
+		}
+		if !strings.Contains(string(out), "capabilities:\n  control_plane: \"control-plane\"\n") {
+			t.Fatalf("rendered:\n%s", out)
+		}
+		if _, ok := EnumValues("project.capabilities"); ok {
+			t.Fatal("project.capabilities must not appear in EnumValues")
+		}
+		for _, bad := range []struct{ input, forbid string }{
+			{`project { name: "demo", capabilities: { control_plane: "control-plane" } }`, ""},
+			{`project { name: "demo", capabilities: { control_plane: "platform/control-plane" } }`, "control-plane"},
+			{`project { name: "demo", capabilities: { control_plane: platform/control-plane } }`, "control-plane"},
+			{`project { name: "demo", capabilities: { control_plane: other } }`, "control-plane"},
+		} {
+			parsed := Parse("chik/project.chik", bad.input+"\n")
+			if len(parsed.Diagnostics) == 0 {
+				t.Fatalf("%q unexpectedly passed", bad.input)
+			}
+			if bad.forbid != "" && strings.Contains(parsed.Diagnostics[0].Message, bad.forbid) {
+				t.Fatalf("%q error leaked hidden value: %+v", bad.input, parsed.Diagnostics[0])
+			}
+		}
+	})
 }

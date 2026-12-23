@@ -193,7 +193,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 					Diagnostics: []Diagnostic{{
 						Code: CodeConvertUnsupported, Severity: "error", File: file.Path,
 						Path:    entry.Path,
-						Message: "capabilities must be a name-keyed map, such as { control_plane: \"platform/control-plane\" }",
+						Message: "capabilities must be a name-keyed map",
 						Range: Range{
 							Start: entry.Range.Start,
 							End:   Pos{Line: entry.Range.Start.Line, Column: entry.Range.Start.Column + len([]rune(entry.Name))},
@@ -240,7 +240,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 					}
 				}
 				seen[pair.Name] = true
-				fmt.Fprintf(&capabilities, "  %s: %s\n", pair.Name, quoteIfString(child(pair, 0)))
+				fmt.Fprintf(&capabilities, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 			}
 		default:
 			return unknownEntry(file, entry)

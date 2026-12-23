@@ -417,7 +417,7 @@ grammar, and the time zone name are checked when the whole project is compiled.
 
 ## The control-plane key
 
-`extensions.yml` is gone. The one thing it carried, `platform/control-plane`,
+`extensions.yml` is gone. The one thing it carried, `control-plane`,
 moves into `project.chik` under a key named **`capabilities`**.
 
 ```text
@@ -425,7 +425,7 @@ project {
   name: "acme"
   server: typescript
   clients: [typescript]
-  capabilities: { control_plane: "platform/control-plane" }
+  capabilities: { control_plane: control-plane }
 }
 ```
 

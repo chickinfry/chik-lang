@@ -50,7 +50,8 @@ var enumValues = map[string][]string{
 // omitted from the published value list. They pass validation without appearing
 // in completions or in the allowed list shown by diagnostics.
 var hiddenEnumValues = map[string][]string{
-	"project.server": {"csharp"},
+	"project.server":       {"csharp"},
+	"project.capabilities": {"control-plane"},
 }
 
 // EnumValues returns a copy of the published allowed unquoted values for key.
@@ -98,9 +99,12 @@ func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
 	}
 	if quoted, ok := stringValue(node); ok {
 		var message string
-		if IsEnumValue(key, quoted) {
+		switch {
+		case IsEnumValue(key, quoted):
 			message = fmt.Sprintf("%s values are written without quotes; write %s instead of %q", fieldName, quoted, quoted)
-		} else {
+		case len(values) == 0:
+			message = fmt.Sprintf("unknown %s %q", fieldName, quoted)
+		default:
 			message = fmt.Sprintf("unknown %s %q; expected one of, without quotes: %s", fieldName, quoted, allowed)
 		}
 		return &Diagnostic{Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at, Message: message}
@@ -109,9 +113,21 @@ func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
 		if IsEnumValue(key, value) {
 			return nil
 		}
+		if len(values) == 0 {
+			return &Diagnostic{
+				Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
+				Message: fmt.Sprintf("unknown %s %q", fieldName, value),
+			}
+		}
 		return &Diagnostic{
 			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
 			Message: fmt.Sprintf("unknown %s %q; expected one of: %s", fieldName, value, allowed),
+		}
+	}
+	if len(values) == 0 {
+		return &Diagnostic{
+			Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at,
+			Message: fmt.Sprintf("%s must be written without quotes", fieldName),
 		}
 	}
 	return &Diagnostic{
