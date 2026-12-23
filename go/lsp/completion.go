@@ -1,6 +1,8 @@
 package lsp
 
 import (
+	"strings"
+
 	chiklang "github.com/chickinfry/chik-lang/go"
 )
 
@@ -49,50 +51,11 @@ func cursorCompletion(source string, offset int) completionContext {
 
 	file := chiklang.Parse("completion.chik", source)
 
-	// Inside a comment: offer nothing.
-	for _, t := range file.Trivia {
-		if t.Kind != chiklang.Comment {
-			continue
-		}
-		if t.Block {
-			if t.Start < offset && offset < t.End {
-				return completionContext{kind: completionNone}
-			}
-		} else if t.Start < offset && offset <= t.End {
-			return completionContext{kind: completionNone}
-		}
+	if isInsideCommentOrString(source, file, offset) {
+		return completionContext{kind: completionNone}
 	}
 
-	// Inside a closed string literal: offer nothing.
-	for _, tok := range file.Tokens {
-		if tok.Kind == chiklang.EOF {
-			break
-		}
-		if tok.Start >= offset {
-			break
-		}
-		if tok.Kind == chiklang.String && tok.Start < offset && offset < tok.End {
-			return completionContext{kind: completionNone}
-		}
-	}
-
-	// Inside an unterminated string or on the same line as an invalid escape:
-	// match go/lexer.go, which terminates the broken string at the escape/EOL.
 	cursorLine := lineAtOffset(source, offset)
-	for _, d := range file.Diagnostics {
-		switch d.Code {
-		case chiklang.CodeUnterminatedString:
-			start := posOffset(source, d.Range.Start)
-			end := posOffset(source, d.Range.End)
-			if start < offset && offset <= end {
-				return completionContext{kind: completionNone}
-			}
-		case chiklang.CodeInvalidEscape:
-			if cursorLine == d.Range.Start.Line && offset >= posOffset(source, d.Range.Start) {
-				return completionContext{kind: completionNone}
-			}
-		}
-	}
 
 	var stack []scopeFrame
 	var lastIdent string
@@ -148,15 +111,20 @@ func cursorCompletion(source string, offset int) completionContext {
 
 		switch tok.Kind {
 		case chiklang.Ident:
-			// `key:` directly inside `[` cannot be valid, so an unclosed list
-			// ended on the previous line; recover by closing it before reading key.
-			if f := top(); f != nil && f.kind == scopeList && i+1 < len(tokens) &&
-				tokens[i+1].Kind == chiklang.Punct && tokens[i+1].Text == ":" && tokens[i+1].Line == tok.Line {
-				stack = stack[:len(stack)-1]
-				if parent := top(); parent != nil {
-					parent.expectVal = false
-					parent.hasValue = false
-					parent.lastKey = ""
+			// `key:` on a line cannot be a list element or a continuation of an
+			// abandoned `prevKey:` on a previous line; recover before reading key.
+			startsEntry := i+1 < len(tokens) &&
+				tokens[i+1].Kind == chiklang.Punct && tokens[i+1].Text == ":" && tokens[i+1].Line == tok.Line
+			if startsEntry {
+				if f := top(); f != nil && f.kind == scopeList {
+					stack = stack[:len(stack)-1]
+					if parent := top(); parent != nil {
+						parent.expectVal = false
+						parent.hasValue = false
+						parent.lastKey = ""
+					}
+				} else if f != nil && f.expectVal && !f.hasValue && hasPrev && tok.Line != prevTok.Line {
+					resetEntry()
 				}
 			}
 			if f := top(); f != nil && f.expectVal {
@@ -266,14 +234,18 @@ func cursorCompletion(source string, offset int) completionContext {
 	}
 
 	if f.expectVal {
-		// Suppress value completions after a finished value on the same line
-		// (e.g. `server: typescript |` or `vault: { primary: chickinfry } |`).
-		if f.kind != scopeList && f.hasValue {
-			stillTyping := hasPrev && prevTok.End == offset &&
+		// Suppress value completions after a finished value (e.g.
+		// `server: typescript |`, `vault: { primary: chickinfry } |`, or
+		// `methods: [email-password |]`). Keep offering while the cursor is
+		// inside or at the end of an identifier or hyphen token.
+		if f.hasValue {
+			stillTyping := hasPrev && prevTok.Start < offset && offset <= prevTok.End &&
 				(prevTok.Kind == chiklang.Ident || (prevTok.Kind == chiklang.Punct && prevTok.Text == "-"))
 			if !stillTyping {
 				return completionContext{kind: completionGeneral}
 			}
+		} else if f.kind != scopeList && hasPrev && cursorLine != prevTok.Line && nextTokenStartsEntryOnLine(tokens, offset, cursorLine) {
+			return completionContext{kind: completionGeneral}
 		}
 		if key := enumKeyForScope(stack); key != "" {
 			if values, ok := chiklang.EnumValues(key); ok {
@@ -287,6 +259,111 @@ func cursorCompletion(source string, offset int) completionContext {
 	}
 
 	return completionContext{kind: completionGeneral}
+}
+
+// isInsideCommentOrString reports whether offset lies inside a comment or
+// string literal using the lexer's trivia, tokens, and lexical diagnostics.
+func isInsideCommentOrString(source string, file *chiklang.File, offset int) bool {
+	for _, t := range file.Trivia {
+		if t.Kind != chiklang.Comment {
+			continue
+		}
+		if t.Block {
+			if t.Start < offset && offset < t.End {
+				return true
+			}
+		} else if t.Start < offset && offset <= t.End {
+			return true
+		}
+	}
+	for _, tok := range file.Tokens {
+		if tok.Kind == chiklang.EOF || tok.Start >= offset {
+			break
+		}
+		if tok.Kind == chiklang.String && tok.Start < offset && offset < tok.End {
+			return true
+		}
+	}
+	for i, d := range file.Diagnostics {
+		start := posOffset(source, d.Range.Start)
+		end := posOffset(source, d.Range.End)
+		switch d.Code {
+		case chiklang.CodeUnterminatedString, chiklang.CodeUnterminatedComment:
+			// Unterminated block comments and strings run through their end
+			// offset (EOF or right before '\n'), so offset == end is inside.
+			if start < offset && offset <= end {
+				return true
+			}
+		case chiklang.CodeInvalidEscape:
+			// go/lexer.go emits no String token when a string hits an invalid
+			// escape and reports only the escape range; find the opening '"'
+			// in the unlexed gap before the escape.
+			gapStart := prevLexedEnd(source, file, start, i)
+			if idx := strings.IndexByte(source[gapStart:start], '"'); idx >= 0 {
+				strStart := gapStart + idx
+				endsWithNewline := end > 0 && end <= len(source) && source[end-len("\n")] == '\n'
+				if strStart < offset && (offset < end || (offset == end && !endsWithNewline)) {
+					return true
+				}
+			}
+		case chiklang.CodeNestedComment:
+			// go/lexer.go emits no Trivia for the outer block comment when it
+			// hits an inner '/*'; find the outer '/*' in the unlexed gap.
+			gapStart := prevLexedEnd(source, file, start, i)
+			if idx := strings.Index(source[gapStart:start], "/*"); idx >= 0 {
+				outerStart := gapStart + idx
+				if outerStart < offset && offset <= start {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func prevLexedEnd(source string, file *chiklang.File, limit, skipDiag int) int {
+	best := 0
+	for _, tok := range file.Tokens {
+		if tok.Kind == chiklang.EOF || tok.End > limit {
+			continue
+		}
+		if tok.End > best {
+			best = tok.End
+		}
+	}
+	for _, t := range file.Trivia {
+		if t.End > limit {
+			continue
+		}
+		if t.End > best {
+			best = t.End
+		}
+	}
+	for i, d := range file.Diagnostics {
+		if i == skipDiag {
+			continue
+		}
+		end := posOffset(source, d.Range.End)
+		if end <= limit && end > best {
+			best = end
+		}
+	}
+	return best
+}
+
+func nextTokenStartsEntryOnLine(tokens []chiklang.Token, offset, line int) bool {
+	for i := 0; i < len(tokens); i++ {
+		tok := tokens[i]
+		if tok.Kind == chiklang.EOF || tok.Line > line {
+			return false
+		}
+		if tok.Start < offset || tok.Line != line {
+			continue
+		}
+		return tok.Kind == chiklang.Ident && i+1 < len(tokens) &&
+			tokens[i+1].Kind == chiklang.Punct && tokens[i+1].Text == ":" && tokens[i+1].Line == line
+	}
+	return false
 }
 
 func lineAtOffset(source string, offset int) int {
@@ -373,6 +450,16 @@ func enumKeyForScope(stack []scopeFrame) string {
 			stack[6].kind == scopeRecord && stack[6].name == "default" &&
 			f.lastKey == "kind" {
 			return "databases.default.kind"
+		}
+		if n == 7 &&
+			stack[1].kind == scopeBlock &&
+			stack[2].kind == scopeBlock && stack[2].name == "tables" &&
+			stack[3].kind == scopeBlock &&
+			stack[4].kind == scopeBlock && stack[4].name == "columns" &&
+			stack[5].kind == scopeRecord &&
+			stack[6].kind == scopeRecord && stack[6].name == "references" &&
+			f.lastKey == "auth" {
+			return "databases.references.auth"
 		}
 
 	case "clients":
