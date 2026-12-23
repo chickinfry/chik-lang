@@ -15,20 +15,24 @@ import (
 //     and removed when the construct stays on one line
 //
 // Indentation is two spaces per open brace. Comments are kept.
+type formatPiece struct {
+	start   int
+	end     int
+	text    string
+	line    int
+	kind    TriviaKind
+	tokKind Kind
+	isToken bool
+}
+
 func Format(file *File) string {
-	type piece struct {
-		start int
-		text  string
-		line  int
-		kind  TriviaKind
-	}
-	pieces := make([]piece, 0, len(file.Tokens)+len(file.Trivia))
+	pieces := make([]formatPiece, 0, len(file.Tokens)+len(file.Trivia))
 	for _, t := range file.Trivia {
 		text := ""
 		if t.Kind == Comment {
 			text = strings.TrimSpace(t.Text)
 		}
-		pieces = append(pieces, piece{start: t.Start, text: text, line: t.Range.Start.Line, kind: t.Kind})
+		pieces = append(pieces, formatPiece{start: t.Start, end: t.End, text: text, line: t.Range.Start.Line, kind: t.Kind})
 	}
 	for _, token := range file.Tokens {
 		if token.Kind == EOF {
@@ -38,7 +42,7 @@ func Format(file *File) string {
 		if token.Kind == Punct && token.Text == ";" {
 			continue
 		}
-		pieces = append(pieces, piece{start: token.Start, text: rawToken(token), line: token.Line})
+		pieces = append(pieces, formatPiece{start: token.Start, end: token.End, text: rawToken(token), line: token.Line, tokKind: token.Kind, isToken: true})
 	}
 	sort.SliceStable(pieces, func(i, j int) bool { return pieces[i].start < pieces[j].start })
 	breaks := semicolonBreaks(file.Tokens)
@@ -47,7 +51,7 @@ func Format(file *File) string {
 	depth := 0
 	currentLine := 0
 	lineDepth := 0
-	var lineTokens []string
+	var linePieces []formatPiece
 	pendingCloser := false
 	// commaSeparated records, for each open bracket, whether its entries
 	// separate with commas. A list and a parameter list always do, a record does
@@ -56,14 +60,14 @@ func Format(file *File) string {
 	var commaSeparated []bool
 	lastToken := ""
 	flush := func() {
-		if pendingCloser && len(lineTokens) != 0 {
-			last := lineTokens[len(lineTokens)-1]
+		if pendingCloser && len(linePieces) != 0 {
+			last := linePieces[len(linePieces)-1].text
 			if len(commaSeparated) != 0 && commaSeparated[len(commaSeparated)-1] && !isCloser(last) && last != "," && last != "{" && last != "[" && last != "(" && !strings.HasPrefix(last, "//") && !strings.HasPrefix(last, "/*") {
-				lineTokens = append(lineTokens, ",")
+				linePieces = append(linePieces, formatPiece{text: ",", tokKind: Punct, isToken: true})
 			}
 		}
 		pendingCloser = false
-		if len(lineTokens) == 0 {
+		if len(linePieces) == 0 {
 			out.WriteString("\n")
 			return
 		}
@@ -72,9 +76,9 @@ func Format(file *File) string {
 			indent = 0
 		}
 		out.WriteString(strings.Repeat("  ", indent))
-		out.WriteString(joinLine(lineTokens))
+		out.WriteString(joinLine(linePieces))
 		out.WriteString("\n")
-		lineTokens = lineTokens[:0]
+		linePieces = linePieces[:0]
 	}
 	for index, p := range pieces {
 		if p.kind == Newline {
@@ -92,18 +96,18 @@ func Format(file *File) string {
 		if p.text == "" {
 			continue
 		}
-		if (p.line != currentLine || breaks[p.start]) && len(lineTokens) != 0 {
+		if (p.line != currentLine || breaks[p.start]) && len(linePieces) != 0 {
 			pendingCloser = isCloser(p.text)
 			flush()
 		}
-		if len(lineTokens) == 0 {
+		if len(linePieces) == 0 {
 			lineDepth = depth
 			if p.text == "}" || p.text == ")" || p.text == "]" {
 				lineDepth--
 			}
 		}
 		currentLine = p.line
-		lineTokens = append(lineTokens, p.text)
+		linePieces = append(linePieces, p)
 		switch p.text {
 		case "{":
 			// A brace after a colon, a bracket, a comma, an equals sign, or an arrow
@@ -123,7 +127,7 @@ func Format(file *File) string {
 		}
 		lastToken = p.text
 	}
-	if len(lineTokens) != 0 {
+	if len(linePieces) != 0 {
 		flush()
 	}
 	return out.String()
@@ -192,22 +196,54 @@ func semicolonBreaks(tokens []Token) map[int]bool {
 
 // joinLine applies spacing between the tokens of one line, then removes a
 // trailing comma, which only belongs on a construct that spans lines.
-func joinLine(tokens []string) string {
+func joinLine(tokens []formatPiece) string {
 	// A trailing comma belongs on a construct that spans lines. When the
 	// closing bracket is on the same line, the comma is removed.
-	if len(tokens) >= 2 && isCloser(tokens[len(tokens)-1]) && tokens[len(tokens)-2] == "," {
+	if len(tokens) >= 2 && isCloser(tokens[len(tokens)-1].text) && tokens[len(tokens)-2].text == "," {
 		tokens = append(tokens[:len(tokens)-2], tokens[len(tokens)-1])
 	}
 	var out strings.Builder
-	var previous string
+	var previous formatPiece
+	inHyphenWord := false
 	for index, token := range tokens {
-		if index > 0 && needsSpace(previous, token) {
-			out.WriteString(" ")
+		if index > 0 {
+			next := ""
+			if index+1 < len(tokens) {
+				next = tokens[index+1].text
+			}
+			adjacent := previous.isToken && token.isToken && token.start == previous.end
+			if !adjacent {
+				inHyphenWord = false
+			}
+			hyphen := isHyphenWordJoin(previous.tokKind, previous.text, token.tokKind, token.text, next, adjacent, inHyphenWord)
+			if !hyphen && needsSpace(previous.text, token.text) {
+				out.WriteString(" ")
+			}
+			inHyphenWord = hyphen
 		}
-		out.WriteString(token)
+		out.WriteString(token.text)
 		previous = token
 	}
 	return out.String()
+}
+
+func isHyphenWordJoin(prevKind Kind, prevText string, currKind Kind, currText, nextText string, adjacent, inHyphenWord bool) bool {
+	if !adjacent {
+		return false
+	}
+	if currText == "-" && nextText != ">" {
+		return prevKind == Ident || (prevKind == Number && inHyphenWord)
+	}
+	if prevText == "-" && currKind == Ident && inHyphenWord {
+		return true
+	}
+	if currKind == Number && strings.HasPrefix(currText, "-") && !strings.Contains(currText, ".") {
+		return prevKind == Ident || inHyphenWord
+	}
+	if inHyphenWord && prevKind == Number && currKind == Ident {
+		return true
+	}
+	return false
 }
 
 func needsSpace(previous, current string) bool {

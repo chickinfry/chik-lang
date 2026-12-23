@@ -81,11 +81,11 @@ function textmateKeywords() {
 function specKeywords() {
   // The role file table is the prose definition. api.chik declares services,
   // which is a separate block rather than a config block, so it is skipped;
-  // schema.chik's block is database.
+  // schema.chik's block is databases.
   const spec = read("spec/grammar.md");
   const table = spec.slice(spec.indexOf("A project declares"), spec.indexOf("Every file is UTF-8"));
   const files = [...table.matchAll(/`([a-z]+)\.chik`/g)].map((match) => match[1]);
-  return files.filter((file) => file !== "api").map((file) => (file === "schema" ? "database" : file));
+  return files.filter((file) => file !== "api").map((file) => (file === "schema" ? "databases" : file));
 }
 
 const failures = [];

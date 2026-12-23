@@ -25,7 +25,7 @@
   "one_of"
   "at"
   "project"
-  "database"
+  "databases"
   "auth"
   "clients"
   "jobs"
@@ -44,6 +44,7 @@
 ] @type.builtin
 
 (method) @constant
+(hyphenated_value) @constant
 
 (type_declaration name: (identifier) @type)
 (variant name: (identifier) @constant)

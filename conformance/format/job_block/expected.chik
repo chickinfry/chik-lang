@@ -5,7 +5,7 @@ jobs {
   }
   // Weekday cleanup.
   cleanup {
-    schedule: { preset: "hourly" }
+    schedule: { preset: hourly }
     retries: 0
   }
 }

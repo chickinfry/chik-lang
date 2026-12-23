@@ -21,13 +21,13 @@ func TestUnknownEntryIsRefusedNotDropped(t *testing.T) {
 		name, source, want string
 	}{
 		{"project", "project {\n  name: \"demo\"\n  nonsense: \"x\"\n}\n", "nonsense"},
-		{"database", "database {\n  profile: \"postgresql\"\n  nonsense: \"x\"\n}\n", "nonsense"},
-		{"auth", "auth {\n  methods: [\"email-password\"]\n  nonsense: \"x\"\n}\n", "nonsense"},
+		{"database", "databases {\n  main {\n    profile: postgresql\n    nonsense: \"x\"\n  }\n}\n", "nonsense"},
+		{"auth", "auth {\n  methods: [email-password]\n  nonsense: \"x\"\n}\n", "nonsense"},
 		{"auth", "auth { vendor: { name: \"example\", tenant: \"sample\" } }\n", "tenant"},
 		{"auth", "auth { vendor: clerk { issuer: \"https://example.test\" } }\n", "vendor"},
 		{"auth", "auth { vendor: clerk {} }\n", "vendor"},
 		{"auth", "auth { vendor: { name: \"a\", name: \"b\" } }\n", "declared twice"},
-		{"auth", "auth { methods: [\"email-password\"]\n  methods: [\"device\"] }\n", "declared twice"},
+		{"auth", "auth { methods: [email-password]\n  methods: [device] }\n", "declared twice"},
 		{"auth", "auth { vendor: {} }\n", "auth.vendor"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -49,7 +49,7 @@ func TestUnknownEntryIsRefusedNotDropped(t *testing.T) {
 // TestKnownEntriesStillConvert keeps the refusal from swallowing the entries
 // the beta does map.
 func TestKnownEntriesStillConvert(t *testing.T) {
-	source := "project {\n  name: \"demo\"\n  server: \"typescript\"\n  clients: [\"typescript\"]\n}\n"
+	source := "project {\n  name: \"demo\"\n  server: typescript\n  clients: [typescript]\n}\n"
 	file := Parse("chik/project.chik", source)
 	data, err := ToYAML(file)
 	if err != nil {
@@ -67,7 +67,7 @@ func TestKnownEntriesStillConvert(t *testing.T) {
 // generation; the first gate measurement failed the storage and vault tasks
 // because the conversion wrote them where the compiler does not read them.
 func TestProjectStorageAndVaultRenderAtTheTopLevel(t *testing.T) {
-	source := "project {\n  name: \"files\"\n  server: \"typescript\"\n  clients: [\"typescript\"]\n  storage: { assets: \"s3\" }\n  vault: \"chickinfry\"\n}\n"
+	source := "project {\n  name: \"files\"\n  server: typescript\n  clients: [typescript]\n  storage: { assets: s3 }\n  vault: chickinfry\n}\n"
 	file := Parse("chik/project.chik", source)
 	if len(file.Diagnostics) != 0 {
 		t.Fatalf("diagnostics: %+v", file.Diagnostics)
@@ -150,10 +150,6 @@ func TestProjectRefusesInvalidKV(t *testing.T) {
 		line                  int
 	}{
 		{"duplicate", "    menu: results,\n    menu: counters", `kv store "menu" is declared twice`, 4},
-		{"true", "    menu: true", "kv store kinds must be strings", 3},
-		{"false", "    menu: false", "kv store kinds must be strings", 3},
-		{"number", "    menu: 42", "kv store kinds must be strings", 3},
-		{"null", "    menu: null", "kv store kinds must be strings", 3},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			file := Parse("chik/project.chik", "project {\n  kv: {\n"+test.stores+"\n  }\n}\n")
@@ -171,11 +167,27 @@ func TestProjectRefusesInvalidKV(t *testing.T) {
 			}
 		})
 	}
+	for _, test := range []struct {
+		name, stores, message string
+	}{
+		{"true", "    menu: true", "unknown kv \"true\"; expected one of: results, counters"},
+		{"false", "    menu: false", "unknown kv \"false\"; expected one of: results, counters"},
+		{"number", "    menu: 42", "kv must be one of: results, counters"},
+		{"null", "    menu: null", "unknown kv \"null\"; expected one of: results, counters"},
+		{"quoted", `    menu: "results"`, `kv values are written without quotes; write results instead of "results"`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			file := Parse("chik/project.chik", "project {\n  kv: {\n"+test.stores+"\n  }\n}\n")
+			if len(file.Diagnostics) != 1 || file.Diagnostics[0].Message != test.message {
+				t.Fatalf("diagnostics = %+v, want %q", file.Diagnostics, test.message)
+			}
+		})
+	}
 }
 
 func TestProjectRendersKVKindsAsStrings(t *testing.T) {
-	assertRenderedYAML(t, "project", `project { name: demo; kv: { menu: results, other: "true" } }`,
-		[]byte("project: {name: demo}\nkv: {menu: results, other: 'true'}\n"))
+	assertRenderedYAML(t, "project", `project { name: demo; kv: { menu: results, rate: counters } }`,
+		[]byte("project: {name: demo}\nkv: {menu: results, rate: counters}\n"))
 }
 
 func TestProjectRendersNamedAIConnection(t *testing.T) {
@@ -255,7 +267,7 @@ func TestJobsRenderToYAML(t *testing.T) {
 		"  }\n" +
 		"  cleanup {\n" +
 		"    operation: \"posts.prune\"\n" +
-		"    schedule: { preset: \"daily\" }\n" +
+		"    schedule: { preset: daily }\n" +
 		"    retries: 0\n" +
 		"    checkin_margin: 3\n" +
 		"    failure_threshold: 2\n" +
@@ -317,7 +329,7 @@ func TestEmptyJobsBlockRendersAnEmptyMapping(t *testing.T) {
 // break. The refusal names the job and the key, so a reader finds the line
 // without compiling the project.
 func TestJobsRefuseBrokenRules(t *testing.T) {
-	const operation, schedule = `operation: "posts.digest"`, `schedule: { preset: "daily" }`
+	const operation, schedule = `operation: "posts.digest"`, `schedule: { preset: daily }`
 	// A job is valid until a line after the two it needs breaks a rule.
 	job := func(lines ...string) string {
 		return "jobs {\n  a {\n    " + strings.Join(lines, "\n    ") + "\n  }\n}\n"
@@ -356,8 +368,7 @@ func TestJobsRefuseBrokenRules(t *testing.T) {
 		{"unqualified operation", job(`operation: "digest"`, schedule), "jobs.a.operation", `operation must name an operation as "service.operation"`},
 		{"operation in the wrong case", job(`operation: "Posts.digest"`, schedule), "jobs.a.operation", `operation must name an operation as "service.operation"`},
 		{"schedule with neither", job(operation, `schedule: {}`), "jobs.a.schedule", "schedule must specify exactly one of cron or preset"},
-		{"schedule with both", job(operation, `schedule: { cron: "0 0 * * *", preset: "daily" }`), "jobs.a.schedule", "schedule must specify exactly one of cron or preset"},
-		{"unknown preset", job(operation, `schedule: { preset: "hourley" }`), "jobs.a.schedule.preset", "unsupported schedule preset"},
+		{"schedule with both", job(operation, `schedule: { cron: "0 0 * * *", preset: daily }`), "jobs.a.schedule", "schedule must specify exactly one of cron or preset"},
 		{"cron with four fields", job(operation, `schedule: { cron: "0 0 * *" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
 		{"cron descriptor", job(operation, `schedule: { cron: "@daily" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
 		{"cron with a time zone prefix", job(operation, `schedule: { cron: "CRON_TZ=UTC 0 0 * * *" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
@@ -373,6 +384,20 @@ func TestJobsRefuseBrokenRules(t *testing.T) {
 			refuse(t, test.source, test.path, test.want)
 		})
 	}
+	t.Run("unknown preset", func(t *testing.T) {
+		file := Parse("chik/jobs.chik", job(operation, `schedule: { preset: hourley }`))
+		if len(file.Diagnostics) != 1 || file.Diagnostics[0].Code != CodeInvalidModifier || file.Diagnostics[0].Path != "jobs.a.schedule.preset" ||
+			!strings.Contains(file.Diagnostics[0].Message, `unknown preset "hourley"`) {
+			t.Fatalf("unknown preset diagnostic = %+v", file.Diagnostics)
+		}
+	})
+	t.Run("quoted preset", func(t *testing.T) {
+		file := Parse("chik/jobs.chik", job(operation, `schedule: { preset: "daily" }`))
+		if len(file.Diagnostics) != 1 || file.Diagnostics[0].Code != CodeInvalidModifier ||
+			!strings.Contains(file.Diagnostics[0].Message, "without quotes; write daily") {
+			t.Fatalf("quoted preset diagnostic = %+v", file.Diagnostics)
+		}
+	})
 	// Each whole-number key keeps its own bounds, so each is pinned on both ends.
 	for key, bounds := range map[string][2]int{
 		"timeout_seconds": {1, 600}, "retries": {0, 10}, "checkin_margin": {1, 40320},
@@ -395,7 +420,7 @@ func TestJobsRefuseBrokenRules(t *testing.T) {
 // as the compiler counts them, so an input at the limit passes and one byte
 // over the limit is refused.
 func TestJobsInputSizeCountsStoredJSON(t *testing.T) {
-	const operation, schedule = `operation: "posts.digest"`, `schedule: { preset: "daily" }`
+	const operation, schedule = `operation: "posts.digest"`, `schedule: { preset: daily }`
 	job := func(fill string) string {
 		return "jobs {\n  a {\n    " + operation + "\n    " + schedule + "\n    input: { x: \"" + fill + "\" }\n  }\n}\n"
 	}
@@ -568,7 +593,7 @@ func TestTypesOnlyFileRendersNothing(t *testing.T) {
 // documents reaching the compiler. The retired extensions list is not an
 // equivalent: it has no author handle, and the compiler no longer reads it.
 func TestCapabilitiesConvertToTheProjectKey(t *testing.T) {
-	source := "project {\n  name: \"acme\"\n  server: \"typescript\"\n  capabilities: { control_plane: \"platform/control-plane\" }\n}\n"
+	source := "project {\n  name: \"acme\"\n  server: typescript\n  capabilities: { control_plane: \"platform/control-plane\" }\n}\n"
 	file := Parse("chik/project.chik", source)
 	if len(file.Diagnostics) != 0 {
 		t.Fatalf("diagnostics: %+v", file.Diagnostics)

@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0103",
+      "severity": "error",
+      "path": "database",
+      "range": {
+        "start": {"line": 1, "column": 1},
+        "end": {"line": 1, "column": 9}
+      }
+    }
+  ]
+}

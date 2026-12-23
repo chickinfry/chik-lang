@@ -31,6 +31,9 @@ normalizes to LF.
   are not allowed.
 - Comments are preserved. They are not dropped by the formatter.
 - Identifiers match `[A-Za-z_][A-Za-z0-9_]*`.
+- Fixed-choice values in value position are written without quotes. Words
+  joined by hyphens with no surrounding whitespace (such as `email-password`,
+  `invite-only`, or `web-typescript`) are read as a single value.
 - Strings use double quotes and JSON escapes. `\u` escapes are accepted.
 - Keywords are not reserved: a field may be named `type` or `service`.
   Position decides meaning.
@@ -323,7 +326,7 @@ analytics_file     = [types], analytics ;
 analytics          = "analytics", "{", {collection_section | events_section}, "}" ;
 collection_section = "collection", "{", {collection_entry, [semi]}, "}" ;
 collection_entry   = "events", ":", boolean
-                   | "consent", ":", string ;
+                   | "consent", ":", ("required" | "granted") ;
 events_section     = "events", "{", {analytics_event}, "}" ;
 analytics_event    = name, "{", {event_entry, [semi]}, "}" ;
 event_entry        = "from", ":", "[", string, {",", string}, [","], "]"
@@ -334,7 +337,7 @@ event_entry        = "from", ":", "[", string, {",", string}, [","], "]"
 analytics {
   collection {
     events: true
-    consent: "required"
+    consent: required
   }
   events {
     order_paid {
@@ -352,13 +355,13 @@ analytics {
 `analytics` declares optional collection policy (`collection`) and named product
 analytics events (`events`) in `chik/analytics.chik`. The `collection` and
 `events` sections may appear in either order, each at most once. Event
-collection defaults to disabled (`events: false`, `consent: "required"`). Each
+collection defaults to disabled (`events: false`, `consent: required`). Each
 event name is `lower_snake_case` and unique within the `events` block.
 
 | Section / Key | Value | Meaning |
 | --- | --- | --- |
 | `collection.events` | boolean | Enables or disables analytics event capture (default `false`). |
-| `collection.consent` | `"required"` or `"granted"` | Consent policy reported to clients (default `"required"`). |
+| `collection.consent` | `required` or `granted` | Consent policy reported to clients (default `required`). |
 | `events.<name>.from` | non-empty list of strings | Allowed emission origins (such as `"server"` or a named client app). |
 | `events.<name>.fields` | inline `record` or `TypeName` | Optional event payload fields supporting `id`, `string`, `timestamp`, `json`, nested records `{ ... }`, and lists `{ ... }[]`, with `?` (nullable) and `optional`. Default values (`= ...`) and `one_of` groups are not allowed. |
 
@@ -380,7 +383,7 @@ survey_entry   = "locales", ":", "[", string, {",", string}, [","], "]"
                | "text", ":", "{", [form_text, {",", form_text}, [","]], "}" ;
 form_text      = ("send" | "dismiss" | "other" | "failed"), ":", survey_text ;
 question       = name, "{", {question_entry, [semi]}, "}" ;
-question_entry = "type", ":", string
+question_entry = "type", ":", ("score" | "choice" | "text")
                | "required", ":", boolean
                | "question", ":", survey_text
                | "labels", ":", "[", survey_text, ",", survey_text, [","], "]"
@@ -407,12 +410,12 @@ surveys {
     }
     questions {
       recommend {
-        type: "score"
+        type: score
         question: { en: "How likely are you to recommend this product?", fr: "Recommanderiez-vous ce produit ?" }
         labels: [{ en: "Not likely", fr: "Peu probable" }, { en: "Very likely", fr: "Très probable" }]
       }
       heard_from {
-        type: "choice"
+        type: choice
         question: { en: "How did you first hear about us?", fr: "Comment nous avez-vous connus ?" }
         choices: [
           { value: "friend", label: { en: "Friend or colleague", fr: "Un proche" } },
@@ -425,7 +428,7 @@ surveys {
     locales: ["en"]
     questions {
       goal {
-        type: "text"
+        type: text
         required: true
         question: { en: "What do you want to make first?" }
       }
@@ -451,11 +454,11 @@ survey.
 
 | Question key | Value | Meaning |
 | --- | --- | --- |
-| `type` | `"score"`, `"choice"`, or `"text"` | Required answer shape (`0`–`10` numeric scale, single choice from `choices`, or free text). |
+| `type` | `score`, `choice`, or `text` | Required answer shape (`0`–`10` numeric scale, single choice from `choices`, or free text). |
 | `question` | text | Required prompt displayed to the respondent. |
 | `required` | boolean | Optional (`false` by default). A survey with a required question cannot use `share` or `stop_after`. |
-| `labels` | two texts | Optional lower and upper endpoint labels for a `"score"` question. |
-| `choices` | at least two choices | Required for a `"choice"` question. |
+| `labels` | two texts | Optional lower and upper endpoint labels for a `score` question. |
+| `choices` | at least two choices | Required for a `choice` question. |
 
 A choice has a `value`, which is stored and is the same in every language, and a
 `label`, which is shown. A value is a unique string of lowercase letters,

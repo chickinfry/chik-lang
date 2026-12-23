@@ -110,12 +110,12 @@ config blocks
 
 project {
   name: "demo";
-  clients: ["go", "typescript"];
-  storage: { assets: "s3" };
+  clients: [go, typescript];
+  storage: { assets: s3 };
 }
 
 auth {
-  signup: "open";
+  signup: open;
   browser_session: false;
   session: { idle_timeout_seconds: 2592000 };
 }
@@ -130,16 +130,16 @@ auth {
       name: (identifier)
       value: (config_value
         (config_list
-          (config_value (string))
-          (config_value (string)))))
+          (config_value (identifier))
+          (config_value (identifier)))))
     (config_entry
       name: (identifier)
       value: (config_value
         (config_record
-          (config_entry name: (identifier) value: (config_value (string)))))))
+          (config_entry name: (identifier) value: (config_value (identifier)))))))
   (config_block
     role: (block_role)
-    (config_entry name: (identifier) value: (config_value (string)))
+    (config_entry name: (identifier) value: (config_value (identifier)))
     (config_entry name: (identifier) value: (config_value (boolean)))
     (config_entry
       name: (identifier)
@@ -157,7 +157,7 @@ jobs {
     schedule: { cron: "30 9 * * *" };
   }
   cleanup {
-    schedule: { preset: "hourly" };
+    schedule: { preset: hourly };
   }
 }
 
@@ -180,7 +180,7 @@ jobs {
         name: (identifier)
         value: (config_value
           (config_record
-            (config_entry name: (identifier) value: (config_value (string)))))))))
+            (config_entry name: (identifier) value: (config_value (identifier)))))))))
 
 ==================
 comments are extras
@@ -495,7 +495,7 @@ analytics block with collection policy and typed event fields
 analytics {
   collection {
     events: true
-    consent: "required"
+    consent: required
   }
   events {
     order_paid {
@@ -515,7 +515,7 @@ analytics {
   (analytics_block
     (analytics_collection
       (config_entry name: (identifier) value: (config_value (boolean)))
-      (config_entry name: (identifier) value: (config_value (string))))
+      (config_entry name: (identifier) value: (config_value (identifier))))
     (analytics_events
       (analytics_event
         name: (identifier)
@@ -542,7 +542,7 @@ surveys {
     share: 25
     questions {
       source {
-        type: "choice"
+        type: choice
         question: { en: "How did you first hear about us?" }
         choices: [
           { value: "other", label: { en: "Other" }, other: true },
@@ -564,7 +564,7 @@ surveys {
         name: (identifier)
         (config_section
           name: (identifier)
-          (config_entry name: (identifier) value: (config_value (string)))
+          (config_entry name: (identifier) value: (config_value (identifier)))
           (config_entry
             name: (identifier)
             value: (config_value (config_record (config_entry name: (identifier) value: (config_value (string))))))
@@ -579,3 +579,48 @@ surveys {
                       name: (identifier)
                       value: (config_value (config_record (config_entry name: (identifier) value: (config_value (string))))))
                     (config_entry name: (identifier) value: (config_value (boolean)))))))))))))
+
+================================================================================
+databases block and hyphenated enum values
+================================================================================
+
+databases {
+  main {
+    profile: postgresql
+  }
+}
+
+auth {
+  methods: [email-password, google]
+  signup: invite-only
+}
+
+clients {
+  web: { template: web-typescript, api: full }
+}
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (config_block
+    role: (block_role)
+    (config_section
+      name: (identifier)
+      (config_entry name: (identifier) value: (config_value (identifier)))))
+  (config_block
+    role: (block_role)
+    (config_entry
+      name: (identifier)
+      value: (config_value
+        (config_list
+          (config_value (hyphenated_value))
+          (config_value (identifier)))))
+    (config_entry name: (identifier) value: (config_value (hyphenated_value))))
+  (config_block
+    role: (block_role)
+    (config_entry
+      name: (identifier)
+      value: (config_value
+        (config_record
+          (config_entry name: (identifier) value: (config_value (hyphenated_value)))
+          (config_entry name: (identifier) value: (config_value (identifier))))))))

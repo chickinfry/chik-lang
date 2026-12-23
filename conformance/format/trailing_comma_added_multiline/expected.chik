@@ -1,6 +1,6 @@
 project {
   clients: [
-    "go",
-    "typescript",
+    go,
+    typescript,
   ]
 }

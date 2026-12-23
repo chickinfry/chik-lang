@@ -203,7 +203,7 @@ func (p *parser) endPos() Pos {
 
 var blockKinds = map[string]NodeKind{
 	"project":    NodeProjectBlock,
-	"database":   NodeSchemaBlock,
+	"databases":  NodeSchemaBlock,
 	"services":   NodeServicesBlock,
 	"types":      NodeTypesBlock,
 	"routes":     NodeRoutesBlock,
@@ -224,6 +224,36 @@ func (p *parser) block() *Node {
 		p.fail(CodeExpectedName, "", "expected a block name")
 		p.next()
 		return nil
+	}
+	if token.Text == "database" {
+		start := p.next()
+		p.diags = append(p.diags, Diagnostic{
+			Code: CodeExpectedName, Severity: "error", Path: "database",
+			Message: "database { ... } is no longer accepted; write databases { main { ... } }",
+			Range:   nodeRange(start, start),
+		})
+		// Keep the old body in the tree so positions stay intact and avoid
+		// cascading errors from inner entries.
+		node := &Node{Kind: NodeSchemaBlock, Name: "database", NameRange: nodeRange(start, start)}
+		if !p.expect("{", "database") {
+			return node
+		}
+		for p.at().Kind != EOF && !p.atPunct("}") {
+			if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
+				node.Children = append(node.Children, p.nestedBlock("database"))
+				continue
+			}
+			entries := p.entries("database")
+			if len(entries) == 0 {
+				p.next()
+				continue
+			}
+			node.Children = append(node.Children, entries...)
+		}
+		end := p.at()
+		p.expect("}", "database")
+		node.Range = nodeRange(start, end)
+		return node
 	}
 	kind, ok := blockKinds[token.Text]
 	if !ok {
@@ -246,18 +276,18 @@ func (p *parser) block() *Node {
 			node.Children = append(node.Children, p.job(sourceName(kind)))
 		}
 	case NodeSchemaBlock:
-		for p.at().Kind == Ident {
-			if p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
+		for p.at().Kind != EOF && !p.atPunct("}") {
+			if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
 				node.Children = append(node.Children, p.nestedBlock(sourceName(kind)))
 				continue
 			}
-			entries := p.entries(sourceName(kind))
-			if len(entries) == 0 {
-				p.fail(CodeExpectedName, sourceName(kind), "expected a setting")
-				p.next()
+			if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
+				p.fail(CodeExpectedName, sourceName(kind), "databases holds named database blocks such as main { ... }")
+				node.Children = append(node.Children, p.entries(sourceName(kind))...)
 				continue
 			}
-			node.Children = append(node.Children, entries...)
+			p.fail(CodeExpectedName, sourceName(kind), "expected a named database block such as main { ... }")
+			p.next()
 		}
 	case NodeRoutesBlock:
 		for p.at().Kind == Ident {
@@ -336,8 +366,46 @@ func (p *parser) value(path string) []*Node {
 		node.Range = nodeRange(start, end)
 		return []*Node{node}
 	case token.Kind == Ident:
-		p.next()
-		return []*Node{{Kind: NodeTypeRef, Name: token.Text, Tokens: []Token{token}, Range: nodeRange(token, token)}}
+		tokens := []Token{p.next()}
+		var text strings.Builder
+		text.WriteString(tokens[0].Text)
+		afterNumFragment := false
+		for {
+			last := tokens[len(tokens)-1]
+			next := p.at()
+			if next.Start != last.End || next.Line != last.Line {
+				break
+			}
+			if next.Kind == Punct && next.Text == "-" {
+				after := p.peek(1)
+				if after.Start != next.End || after.Line != next.Line || after.Kind != Ident {
+					break
+				}
+				dash := p.next()
+				word := p.next()
+				tokens = append(tokens, dash, word)
+				text.WriteString(dash.Text)
+				text.WriteString(word.Text)
+				afterNumFragment = false
+				continue
+			}
+			if next.Kind == Number && strings.HasPrefix(next.Text, "-") && !strings.Contains(next.Text, ".") {
+				num := p.next()
+				tokens = append(tokens, num)
+				text.WriteString(num.Text)
+				afterNumFragment = true
+				continue
+			}
+			if afterNumFragment && next.Kind == Ident {
+				word := p.next()
+				tokens = append(tokens, word)
+				text.WriteString(word.Text)
+				afterNumFragment = false
+				continue
+			}
+			break
+		}
+		return []*Node{{Kind: NodeTypeRef, Name: text.String(), Tokens: tokens, Range: nodeRange(tokens[0], tokens[len(tokens)-1])}}
 	case token.Kind == Punct && token.Text == "[":
 		start := p.next()
 		node := &Node{Kind: NodeTypeList}
@@ -761,7 +829,7 @@ func sourceName(kind NodeKind) string {
 	case NodeProjectBlock:
 		return "project"
 	case NodeSchemaBlock:
-		return "database"
+		return "databases"
 	case NodeServicesBlock:
 		return "services"
 	case NodeTypesBlock:
@@ -811,7 +879,7 @@ func (p *parser) inlineEntries(path string) []*Node {
 func (p *parser) nestedBlock(path string) *Node {
 	start := p.next()
 	p.next()
-	node := &Node{Kind: NodeEntry, Name: start.Text, Path: path + "." + start.Text}
+	node := &Node{Kind: NodeEntry, Name: start.Text, Path: path + "." + start.Text, NameRange: nodeRange(start, start)}
 	for p.at().Kind == Ident {
 		if p.peek(1).Kind == Punct && p.peek(1).Text == "{" {
 			node.Children = append(node.Children, p.nestedBlock(path+"."+start.Text))

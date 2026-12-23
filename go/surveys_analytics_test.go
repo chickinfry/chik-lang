@@ -16,7 +16,7 @@ func TestParseAndRenderAnalyticsAndSurveys(t *testing.T) {
 analytics {
   collection {
     events: true
-    consent: "required"
+    consent: required
   }
   events {
     order_paid {
@@ -66,7 +66,7 @@ analytics {
     stop_after: 500
     questions {
       recommend {
-        type: "score"
+        type: score
         question: {en: "Would you recommend this?", fr: "Le recommanderiez-vous ?"}
         labels: [{en: "No", fr: "Non"}, {en: "Yes", fr: "Oui"}]
       }
@@ -77,7 +77,7 @@ analytics {
     once: false
     questions {
       source {
-        type: "choice"
+        type: choice
         required: true
         question: {en: "How did you first hear about us?"}
         choices: [
@@ -544,7 +544,7 @@ func TestUnitTextAndEditForAnalyticsAndSurveys(t *testing.T) {
 		Path: "collection.consent",
 		Text: consentUnits["collection.consent"],
 	}})
-	if len(withConsent.Diagnostics) != 0 || !strings.Contains(withConsent.Source, `consent: "granted"`) {
+	if len(withConsent.Diagnostics) != 0 || !strings.Contains(withConsent.Source, "consent: granted") {
 		t.Fatalf("Edit(insert collection.consent) failed: %+v\n%s", withConsent.Diagnostics, withConsent.Source)
 	}
 
@@ -1207,7 +1207,7 @@ func TestTypedFieldAliasResolutionAndDiagnosticCodes(t *testing.T) {
 analytics {
   collection {
     events: true
-    consent: "required"
+    consent: required
   }
   events {
     order_paid {

@@ -167,7 +167,7 @@ func TestStringTokenRangeUsesSourceWidth(t *testing.T) {
 func TestCRLFSourceHasNoStrayCarriageReturn(t *testing.T) {
 	// Two entries on one line need a separator, which is the diagnostic this
 	// case needs to render a source line at all.
-	source := "project {\r\n  name: \"demo\" server: \"typescript\"\r\n}\r\n"
+	source := "project {\r\n  name: \"demo\" server: typescript\r\n}\r\n"
 	file := Parse("chik/project.chik", source)
 	if len(file.Diagnostics) != 1 {
 		t.Fatalf("got %d diagnostics, want 1: %+v", len(file.Diagnostics), file.Diagnostics)
@@ -176,7 +176,7 @@ func TestCRLFSourceHasNoStrayCarriageReturn(t *testing.T) {
 	if strings.Contains(rendered, "\r") {
 		t.Fatalf("rendered form keeps a carriage return: %q", rendered)
 	}
-	if !strings.Contains(rendered, " 2 |   name: \"demo\" server: \"typescript\"\n") {
+	if !strings.Contains(rendered, " 2 |   name: \"demo\" server: typescript\n") {
 		t.Fatalf("source line is not clean:\n%q", rendered)
 	}
 	data, err := JSON(file)

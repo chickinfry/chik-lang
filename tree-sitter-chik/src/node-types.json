@@ -255,6 +255,10 @@
           "named": true
         },
         {
+          "type": "hyphenated_value",
+          "named": true
+        },
+        {
           "type": "identifier",
           "named": true
         },
@@ -1268,7 +1272,7 @@
     "named": false
   },
   {
-    "type": "database",
+    "type": "databases",
     "named": false
   },
   {
@@ -1282,6 +1286,10 @@
   {
     "type": "fields",
     "named": false
+  },
+  {
+    "type": "hyphenated_value",
+    "named": true
   },
   {
     "type": "id",

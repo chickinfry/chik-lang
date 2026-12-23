@@ -5,10 +5,10 @@ import "testing"
 // TestAuthMfaRendersToYAML covers auth.mfa matching the browser_session sibling.
 func TestAuthMfaRendersToYAML(t *testing.T) {
 	source := `auth {
-  methods: ["email-password"]
+  methods: [email-password]
   browser_session: false
   mfa: true
-  email: { verification: "off" }
+  email: { verification: off }
 }`
 
 	file := Parse("chik/auth.chik", source)

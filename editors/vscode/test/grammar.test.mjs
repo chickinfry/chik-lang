@@ -89,12 +89,21 @@ const sample = [
   "    stop_after: 500",
   "    questions {",
   "      recommend {",
-  '        type: "score"',
+  "        type: score",
   '        question: { en: "How likely are you to recommend this product?" }',
   '        labels: [{ en: "Not likely" }, { en: "Very likely" }]',
   "      }",
   "    }",
   "  }",
+  "}",
+  "databases {",
+  "  main {",
+  "    profile: postgresql",
+  "  }",
+  "}",
+  "auth {",
+  "  methods: [email-password, google]",
+  "  signup: invite-only",
   "}",
 ].join("\n");
 
@@ -109,6 +118,7 @@ const cases = [
   ["GET", "constant.language.method.chik"],
   ['"/v1/posts/{id}"', "string.quoted.double.chik"],
   ["project", "keyword.other.role.chik"],
+  ["databases", "keyword.other.role.chik"],
   ["streams", "keyword.other.role.chik"],
   ["analytics", "keyword.other.role.chik"],
   ["surveys", "keyword.other.role.chik"],
@@ -117,6 +127,7 @@ const cases = [
   ["one_of(", "keyword.control.chik"],
   ["save(", "entity.name.function.chik"],
   ["null", "constant.language.boolean.chik"],
+  ["invite-only", "support.type.chik"],
 ];
 
 for (const [needle, expected] of cases) {

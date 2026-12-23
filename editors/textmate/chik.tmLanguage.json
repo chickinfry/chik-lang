@@ -50,7 +50,7 @@
         },
         {
           "name": "keyword.other.role.chik",
-          "match": "\\b(project|database|auth|clients|jobs|streams|analytics|surveys)\\b"
+          "match": "\\b(project|databases|auth|clients|jobs|streams|analytics|surveys)\\b"
         }
       ]
     },
@@ -93,7 +93,7 @@
     "field": {
       "patterns": [
         {
-          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*((?!true\\b|false\\b|null\\b)[A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*:\\s*((?!(?:true|false|null)(?![A-Za-z0-9_-]))[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*)",
           "captures": {
             "1": { "name": "variable.other.property.chik" },
             "2": { "name": "support.type.chik" }

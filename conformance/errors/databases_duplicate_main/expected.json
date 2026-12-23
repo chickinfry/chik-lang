@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0202",
+      "severity": "error",
+      "path": "databases.main",
+      "range": {
+        "start": {"line": 5, "column": 3},
+        "end": {"line": 5, "column": 7}
+      }
+    }
+  ]
+}

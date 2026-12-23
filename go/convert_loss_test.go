@@ -159,15 +159,14 @@ func TestConvertRefusesDuplicateKV(t *testing.T) {
 	}
 }
 
-func TestConvertKeepsKVStringKinds(t *testing.T) {
+func TestConvertRefusesNonEnumKVKinds(t *testing.T) {
 	source := []byte(`project: {name: demo}
 kv: {menu: "\u0000\a\v\n\"\\\u2028🐣", rate: "true"}
 `)
 	converted, diagnostics := Convert("project", source)
-	if len(diagnostics) != 0 {
-		t.Fatalf("refused: %+v", diagnostics)
+	if converted != "" || len(diagnostics) == 0 {
+		t.Fatalf("expected refusal for non-enum kv kinds, got %q, %+v", converted, diagnostics)
 	}
-	assertRenderedYAML(t, "project", converted, source)
 }
 
 func TestConvertKeepsNamesThatMatchSettings(t *testing.T) {

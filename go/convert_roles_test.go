@@ -103,7 +103,7 @@ events:
 
 func blockName(role string) string {
 	if role == "schema" {
-		return "database"
+		return "databases"
 	}
 	return role
 }

@@ -13,13 +13,13 @@ describes it.
 ```text
 project {
   name: "demo"
-  server: "typescript"
-  clients: ["go", "typescript"]
+  server: typescript
+  clients: [go, typescript]
   secrets: ["API_KEY"]
-  storage: { assets: "s3" }
-  kv: { menu: "results", rate: "counters" }
-  vault: "chickinfry"
-  realtime: "chickinfry"
+  storage: { assets: s3 }
+  kv: { menu: results, rate: counters }
+  vault: chickinfry
+  realtime: chickinfry
   web_push: true
 }
 ```
@@ -27,13 +27,13 @@ project {
 | YAML | `.chik` |
 | --- | --- |
 | `project.name` | `project { name: "..." }` |
-| `generation.server.language` | `server: "..."` |
+| `generation.server.language` | `server: typescript` |
 | `generation.server.secrets` | `secrets: ["..."]` |
-| `generation.clients` | `clients: ["..."]` |
-| `storage.<name>` | `storage: { name: "s3" }` |
-| `kv.<name>` | `kv: { name: "results" }` |
-| `vault` | `vault: "chickinfry"` |
-| `realtime` | `realtime: "chickinfry"` |
+| `generation.clients` | `clients: [go, typescript]` |
+| `storage.<name>` | `storage: { name: s3 }` |
+| `kv.<name>` | `kv: { name: results }` |
+| `vault` | `vault: chickinfry` |
+| `realtime` | `realtime: chickinfry` |
 | `web_push` | `web_push: true` |
 
 Web Push is off when `web_push` is omitted or set to `false`.
@@ -65,35 +65,37 @@ for `chik/project.yml` does not accept AI connections.
 ## schema.chik
 
 ```text
-database {
-  profile: "postgresql"
-  tables {
-    posts {
-      columns {
-        id: { type: id, default: { kind: uuid } }
-        title: { type: string, default: { kind: string, literal: "Untitled" } }
-        slug: { type: string }
-        author: { type: id, references: { auth: user } }
-        parent: { type: id }
-        note: { type: string, nullable: true }
-      }
-      primary_key: ["id"]
-      unique { by_slug { columns: ["slug"] } }
-      foreign_keys {
-        parent { columns: ["parent"], references: { table: "posts", columns: ["id"] } }
-      }
-      indexes {
-        by_parent { columns: ["parent"], unique: false }
-      }
-      checks {
-        title_present { column: title, non_blank: true }
-        slug_present {
-          when: { column: title, ne: { value: "Untitled" } }
-          then: {
-            all: [
-              { column: slug, non_blank: true },
-              { column: slug, ne: { column: title } },
-            ],
+databases {
+  main {
+    profile: postgresql
+    tables {
+      posts {
+        columns {
+          id: { type: id, default: { kind: uuid } }
+          title: { type: string, default: { kind: string, literal: "Untitled" } }
+          slug: { type: string }
+          author: { type: id, references: { auth: user } }
+          parent: { type: id }
+          note: { type: string, nullable: true }
+        }
+        primary_key: ["id"]
+        unique { by_slug { columns: ["slug"] } }
+        foreign_keys {
+          parent { columns: ["parent"], references: { table: "posts", columns: ["id"] } }
+        }
+        indexes {
+          by_parent { columns: ["parent"], unique: false }
+        }
+        checks {
+          title_present { column: title, non_blank: true }
+          slug_present {
+            when: { column: title, ne: { value: "Untitled" } }
+            then: {
+              all: [
+                { column: slug, non_blank: true },
+                { column: slug, ne: { column: title } },
+              ],
+            }
           }
         }
       }
@@ -101,6 +103,23 @@ database {
   }
 }
 ```
+
+`databases` holds named database blocks. A project without `databases` is
+valid; when `databases` is declared, `main` is required, `main` may appear
+only once, and additional database names are rejected with `CHK0601` until
+multi-database projects are enabled. The old `database { ... }` block is
+rejected. In YAML, `databases.main` still renders as `database`.
+
+Values chosen from a fixed set (such as `profile`, `server`, `clients`,
+`storage`, `kv`, `vault`, `realtime`, `template`, `api`, `methods`,
+`account_linking`, `signup`, `email.verification`, `email.transport`,
+`rate_limits.signup`, `rate_limits.signup.signal`, `collection.consent`,
+question `type`, and schedule `preset`) are written without quotes.
+Hyphenated values such as `email-password`, `invite-only`, and
+`web-typescript` are written as one unquoted token. Quoted enum values are
+rejected with a message showing the unquoted spelling. Free-form values
+(names, addresses, messages, table/column/event references, and survey choice
+`value` strings) keep double quotes.
 
 Every YAML column key maps one to one: `type`, `primary_key`, `nullable`,
 `unique`, `references`, `default`. Table keys: `columns`, `primary_key`,
@@ -203,8 +222,8 @@ no beta form yet.
 
 ```text
 clients {
-  web: { template: "typescript", api: "full" }
-  admin: { template: "typescript", api: "full", auth: { redirect_uris: ["https://admin.example.test/done", "myapp://auth/callback"] } }
+  web: { template: typescript, api: full }
+  admin: { template: typescript, api: full, auth: { redirect_uris: ["https://admin.example.test/done", "myapp://auth/callback"] } }
 }
 ```
 
@@ -257,8 +276,8 @@ Each named event inside `events` declares `from` (a non-empty list of source
 names) and optional `fields` supporting `id`, `string`, `timestamp`, `json`,
 nested records, and lists, with `?` (nullable) and `optional` (default values
 and `one_of` groups are not allowed). An optional `collection` section sets
-`events` (`true` or `false`, default `false`) and `consent` (`"required"` or
-`"granted"`, default `"required"`), and `collection` and `events` may appear in
+`events` (`true` or `false`, default `false`) and `consent` (`required` or
+`granted`, default `required`), and `collection` and `events` may appear in
 either order (at most once each). Named record types declared in a `types` block
 in the same file may be referenced inside `fields`.
 
@@ -279,12 +298,12 @@ surveys {
     }
     questions {
       recommend {
-        type: "score"
+        type: score
         question: { en: "How likely are you to recommend this product?", fr: "Recommanderiez-vous ce produit ?" }
         labels: [{ en: "Not likely", fr: "Peu probable" }, { en: "Very likely", fr: "Très probable" }]
       }
       heard_from {
-        type: "choice"
+        type: choice
         question: { en: "How did you first hear about us?", fr: "Comment nous avez-vous connus ?" }
         choices: [
           { value: "friend", label: { en: "Friend or colleague", fr: "Un proche" } },
@@ -297,7 +316,7 @@ surveys {
     locales: ["en"]
     questions {
       goal {
-        type: "text"
+        type: text
         required: true
         question: { en: "What do you want to make first?" }
       }
@@ -309,33 +328,33 @@ surveys {
 Each named survey declares `locales` and one or more `questions`, and optionally
 `show_after`, `share` (`0` to `100`), `once` (`true` or `false`),
 `stop_after` (`>= 1`) and `text` (the form's `send`, `dismiss`, `other` and
-`failed` texts, one string for each of `locales`). Each question declares `type` (`"score"`, `"choice"`, or
-`"text"`) and `question`, and optionally `required`, `labels` (two texts for
-`"score"`) and `choices` (for `"choice"`). A survey with a required question
+`failed` texts, one string for each of `locales`). Each question declares `type` (`score`, `choice`, or
+`text`) and `question`, and optionally `required`, `labels` (two texts for
+`score`) and `choices` (for `choice`). A survey with a required question
 cannot use `share` or `stop_after`.
 
 ## auth.chik
 
 ```text
 auth {
-  methods: ["email-password", "google"]
+  methods: [email-password, google]
   origins: ["https://app.example.test"]
-  account_linking: "manual"
-  signup: "open"
+  account_linking: manual
+  signup: open
   browser_session: false
   mfa: true
   session: { idle_timeout_seconds: 2592000 }
-  email: { verification: "required", transport: "platform" }
-  rate_limits: { signup: { signal: "email", max: 5, window_seconds: 60 } }
+  email: { verification: required, transport: platform }
+  rate_limits: { signup: { signal: email, max: 5, window_seconds: 60 } }
   vendor: { name: "clerk", issuer: "https://login.example.test", audience: "urn:app" }
 }
 ```
 
-`account_linking` applies when `methods` includes `"google"` or `"github"`. It
+`account_linking` applies when `methods` includes `google` or `github`. It
 decides what happens when a new provider sign-in has the email address of an
-existing account. `"automatic"`, the default, links the two after the address is
+existing account. `automatic`, the default, links the two after the address is
 confirmed. If the provider has not confirmed it, the user first enters a code
-sent to that address. `"manual"` refuses the sign-in. The user signs in to the
+sent to that address. `manual` refuses the sign-in. The user signs in to the
 existing account and links the provider there.
 
 `mfa` turns on multifactor authentication for sign-in. It is a boolean and defaults to off when omitted.
@@ -344,7 +363,7 @@ existing account and links the provider there.
 `audience` are strings.
 
 Email verification is `required` unless the block sets
-`email: { verification: "off" }`, so a block with any sign-in method needs a
+`email: { verification: off }`, so a block with any sign-in method needs a
 place to send the link even when it has no `email` key: declare exactly one
 origin, or declare `email.link_base`.
 
@@ -364,7 +383,7 @@ jobs {
   }
   cleanup {
     operation: "posts.prune"
-    schedule: { preset: "hourly" }
+    schedule: { preset: hourly }
     retries: 0
     checkin_margin: 3
     failure_threshold: 2
@@ -377,7 +396,7 @@ jobs {
 | --- | --- | --- |
 | `operation` | A server-only operation, written as `"service.operation"`. | Required |
 | `input` | A record of the values the operation receives: strings, numbers, `true`, `false`, `null`, lists, and records. | `{}` |
-| `schedule` | A record with exactly one key: `cron` with a five-field cron expression, or `preset` with `"every_minute"`, `"hourly"`, `"daily"`, `"weekly"`, or `"monthly"`. | Required |
+| `schedule` | A record with exactly one key: `cron` with a five-field cron expression, or `preset` with `every_minute`, `hourly`, `daily`, `weekly`, or `monthly`. | Required |
 | `time_zone` | An IANA time zone name. | `"UTC"` |
 | `timeout_seconds` | A whole number from 1 to 600. | 300 |
 | `retries` | A whole number from 0 to 10. | 2 |
@@ -404,8 +423,8 @@ moves into `project.chik` under a key named **`capabilities`**.
 ```text
 project {
   name: "acme"
-  server: "typescript"
-  clients: ["typescript"]
+  server: typescript
+  clients: [typescript]
   capabilities: { control_plane: "platform/control-plane" }
 }
 ```

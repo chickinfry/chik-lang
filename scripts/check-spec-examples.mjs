@@ -21,13 +21,13 @@ const specDir = join(root, "spec");
 const localBinary = join(grammarDir, "node_modules", ".bin", "tree-sitter");
 const treeSitter = existsSync(localBinary) ? localBinary : "tree-sitter";
 
-const blockKeywords = ["project", "database", "auth", "clients", "jobs", "streams", "analytics", "surveys", "types", "services", "routes"];
+const blockKeywords = ["project", "databases", "auth", "clients", "jobs", "streams", "analytics", "surveys", "types", "services", "routes"];
 const wholeFile = new RegExp("^(" + blockKeywords.join("|") + ")\\s*\\{", "m");
 const operation = /^[a-z_][a-z0-9_]*\s*\(/;
 
-// The roles decision retired extensions.chik. It is still parsed so a page
-// that prints one fails with the reason instead of being skipped.
-const retired = /^(extensions)\s*\{/m;
+// Retired keywords are still parsed so a page that prints one fails with the
+// reason instead of being skipped.
+const retired = /^(extensions|database)\s*\{/m;
 
 // A fragment has no block around it, so it is placed where it belongs.
 function asFile(text) {

@@ -1,5 +1,5 @@
 project {
   name: "chat"
-  server: "typescript"
-  realtime: "chickinfry"
+  server: typescript
+  realtime: chickinfry
 }
