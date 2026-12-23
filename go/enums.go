@@ -46,7 +46,14 @@ var enumValues = map[string][]string{
 	"jobs.schedule.preset": {"every_minute", "hourly", "daily", "weekly", "monthly"},
 }
 
-// EnumValues returns a copy of the allowed unquoted values for key.
+// hiddenEnumValues holds values the compiler accepts even though they are
+// omitted from the published value list. They pass validation without appearing
+// in completions or in the allowed list shown by diagnostics.
+var hiddenEnumValues = map[string][]string{
+	"project.server": {"csharp"},
+}
+
+// EnumValues returns a copy of the published allowed unquoted values for key.
 func EnumValues(key string) ([]string, bool) {
 	values, ok := enumValues[key]
 	if !ok {
@@ -55,13 +62,16 @@ func EnumValues(key string) ([]string, bool) {
 	return slices.Clone(values), true
 }
 
-// IsEnumValue reports whether value is an allowed unquoted value for key.
+// IsEnumValue reports whether value is an allowed unquoted value for key,
+// including hidden compatibility values accepted by the compiler.
 func IsEnumValue(key, value string) bool {
-	values, ok := enumValues[key]
-	if !ok {
-		return false
+	if values, ok := enumValues[key]; ok && slices.Contains(values, value) {
+		return true
 	}
-	return slices.Contains(values, value)
+	if hidden, ok := hiddenEnumValues[key]; ok && slices.Contains(hidden, value) {
+		return true
+	}
+	return false
 }
 
 // enumValue returns the text of a bare enum value (an identifier, optionally
@@ -88,15 +98,15 @@ func checkEnumValue(key, fieldName, path string, node *Node) *Diagnostic {
 	}
 	if quoted, ok := stringValue(node); ok {
 		var message string
-		if slices.Contains(values, quoted) {
+		if IsEnumValue(key, quoted) {
 			message = fmt.Sprintf("%s values are written without quotes; write %s instead of %q", fieldName, quoted, quoted)
 		} else {
-			message = fmt.Sprintf("unknown %s %q; write one of without quotes: %s", fieldName, quoted, allowed)
+			message = fmt.Sprintf("unknown %s %q; expected one of, without quotes: %s", fieldName, quoted, allowed)
 		}
 		return &Diagnostic{Code: CodeInvalidModifier, Severity: "error", Path: path, Range: at, Message: message}
 	}
 	if value, ok := enumValue(node); ok {
-		if slices.Contains(values, value) {
+		if IsEnumValue(key, value) {
 			return nil
 		}
 		return &Diagnostic{
