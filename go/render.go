@@ -2,12 +2,45 @@ package chiklang
 
 import (
 	jsonv2 "encoding/json/v2"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
+
+// maxExpandedTypeFields bounds the fields ToYAML writes while expanding types
+// for one file. YAML describes a record at every use, so two types that each
+// hold the next one twice double the fields at every level. The largest file
+// in the repository and the corpus expands to nine fields, and a document at
+// this limit holds several hundred kilobytes of field metadata.
+const maxExpandedTypeFields = 16384
+
+// errTypeExpansion is returned while expanding types once the file has used
+// maxExpandedTypeFields. fieldYAML turns it into a diagnostic at the field.
+var errTypeExpansion = errors.New("type expansion too large")
+
+// newTypeBudget returns the budget of one file.
+func newTypeBudget() *typeBudget { return &typeBudget{limit: maxExpandedTypeFields} }
+
+// typeBudget counts the fields expanded for one file, across every field and
+// operation, so a cost split over many uses is still bounded. Each expansion
+// writes one field of the document, so the count is the size of the part of
+// the document that comes from expanding types.
+type typeBudget struct {
+	used  int
+	limit int
+}
+
+// charge accounts one expanded field.
+func (b *typeBudget) charge() error {
+	b.used += 1
+	if b.used > b.limit {
+		return errTypeExpansion
+	}
+	return nil
+}
 
 // ToYAML renders a parsed .chik file as the YAML document that expresses the
 // same declaration. The compiler already validates YAML, so this is how a
@@ -26,7 +59,7 @@ func ToYAML(file *File) ([]byte, error) {
 }
 
 // renderBlock writes one top-level block of the YAML document.
-func renderBlock(file *File, out *yamlOut, block *Node) error {
+func renderBlock(file *File, out *yamlOut, block *Node, budget *typeBudget) error {
 	types := declaredTypes(file)
 	switch block.Kind {
 	case NodeProjectBlock:
@@ -37,7 +70,7 @@ func renderBlock(file *File, out *yamlOut, block *Node) error {
 		// YAML describes the record at each use, without a type registry.
 		return nil
 	case NodeServicesBlock:
-		return renderServices(file, out, block, types)
+		return renderServices(file, out, block, types, budget)
 	case NodeClientsBlock:
 		return renderClients(file, out, block)
 	case NodeAuthBlock:
@@ -45,9 +78,9 @@ func renderBlock(file *File, out *yamlOut, block *Node) error {
 	case NodeJobsBlock:
 		return renderJobs(file, out, block)
 	case NodeStreamsBlock:
-		return renderStreams(file, out, block, types)
+		return renderStreams(file, out, block, types, budget)
 	case NodeAnalyticsBlock:
-		return renderAnalytics(file, out, block, types)
+		return renderAnalytics(file, out, block, types, budget)
 	case NodeSurveysBlock:
 		return renderSurveys(file, out, block)
 	default:
@@ -492,7 +525,7 @@ func declaredTypes(file *File) map[string]*Node {
 	return types
 }
 
-func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Node) error {
+func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Node, budget *typeBudget) error {
 	out.write(block, "services", "services:\n")
 	for _, service := range block.Children {
 		servicePath := declaredPath(service, "services")
@@ -517,7 +550,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 						out.write(operation, operationPath, "        input:\n")
 						inputOpen = true
 					}
-					value, err := fieldYAML(file, part, types)
+					value, err := fieldYAML(file, part, operationPath+"."+part.Name, types, budget)
 					if err != nil {
 						return err
 					}
@@ -543,7 +576,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 					}
 					out.write(part, operationPath, "        output:\n")
 					for _, field := range part.Children {
-						value, err := fieldYAML(file, field, types)
+						value, err := fieldYAML(file, field, operationPath+"."+field.Name, types, budget)
 						if err != nil {
 							return err
 						}
@@ -599,13 +632,28 @@ func withOptional(metadata string, optional bool) string {
 }
 
 // fieldYAML renders a field's metadata: its type, then the optional marker,
-// then the default.
-func fieldYAML(file *File, field *Node, types map[string]*Node) (string, error) {
-	return fieldYAMLWithSeen(file, field, types, map[string]bool{})
+// then the default. path is the field's declaration path, the one the source
+// map records. A type whose expansion passes the file's limit is reported at
+// this field, the place the author wrote the use.
+func fieldYAML(file *File, field *Node, path string, types map[string]*Node, budget *typeBudget) (string, error) {
+	value, err := fieldYAMLWithSeen(file, field, types, map[string]bool{}, budget)
+	if errors.Is(err, errTypeExpansion) {
+		return "", &Error{
+			Diagnostics: []Diagnostic{{
+				Code: CodeTypeExpansionTooLarge, Severity: "error", File: file.Path,
+				Path: path, Range: field.Range,
+				Message: fmt.Sprintf(
+					"the types in this file expand to more than %d fields, which is the limit; reduce types that reuse each other",
+					maxExpandedTypeFields),
+			}},
+			Sources: map[string]string{file.Path: file.Source},
+		}
+	}
+	return value, err
 }
 
-func fieldYAMLWithSeen(file *File, field *Node, types map[string]*Node, seen map[string]bool) (string, error) {
-	value, err := typeYAML(file, fullType(field), types, seen)
+func fieldYAMLWithSeen(file *File, field *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) (string, error) {
+	value, err := typeYAML(file, fullType(field), types, seen, budget)
 	if err != nil {
 		return "", err
 	}
@@ -667,21 +715,21 @@ func valueYAML(file *File, node *Node) (string, error) {
 }
 
 // typeYAML renders a type expression as YAML field metadata.
-func typeYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool) (string, error) {
+func typeYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) (string, error) {
 	if node == nil {
 		return "{type: string}", nil
 	}
 	switch node.Kind {
 	case NodeTypeNullable:
-		inner, err := typeYAML(file, innerType(node), types, seen)
+		inner, err := typeYAML(file, innerType(node), types, seen, budget)
 		if err != nil {
 			return "", err
 		}
 		return strings.TrimSuffix(inner, "}") + ", nullable: true}", nil
 	case NodeTypeList:
-		return listYAML(file, node, types, seen)
+		return listYAML(file, node, types, seen, budget)
 	case NodeTypeRecord:
-		return recordYAML(file, node, types, "object", "fields", seen)
+		return recordYAML(file, node, types, "object", "fields", seen, budget)
 	}
 	if declared := types[node.Name]; declared != nil {
 		if seen[node.Name] {
@@ -689,14 +737,14 @@ func typeYAML(file *File, node *Node, types map[string]*Node, seen map[string]bo
 		}
 		seen[node.Name] = true
 		defer delete(seen, node.Name)
-		return typeYAML(file, innerType(declared), types, seen)
+		return typeYAML(file, innerType(declared), types, seen, budget)
 	}
 	return fmt.Sprintf("{type: %s}", node.Name), nil
 }
 
 // listYAML renders an object list. The item fields come from the element
 // record, expanded in place when the element names a declared type.
-func listYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool) (string, error) {
+func listYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool, budget *typeBudget) (string, error) {
 	element := innerType(node)
 	record, name := resolveNamedRecordType(element, types)
 	if record == nil {
@@ -713,18 +761,23 @@ func listYAML(file *File, node *Node, types map[string]*Node, seen map[string]bo
 		seen[name] = true
 		defer delete(seen, name)
 	}
-	return recordYAML(file, record, types, "list", "items", seen)
+	return recordYAML(file, record, types, "list", "items", seen, budget)
 }
 
-func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string, seen map[string]bool) (string, error) {
+func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string, seen map[string]bool, budget *typeBudget) (string, error) {
 	parts := make([]string, 0, len(record.Children))
 	seenFields := map[string]bool{}
 	for _, field := range record.Children {
+		// Charged before the field's type is expanded, so the walk stops here
+		// and never builds the rest of the expansion.
+		if err := budget.charge(); err != nil {
+			return "", err
+		}
 		if seenFields[field.Name] {
 			return "", entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
 		}
 		seenFields[field.Name] = true
-		value, err := fieldYAMLWithSeen(file, field, types, seen)
+		value, err := fieldYAMLWithSeen(file, field, types, seen, budget)
 		if err != nil {
 			return "", err
 		}
@@ -883,7 +936,7 @@ func resolveNamedRecordType(node *Node, types map[string]*Node) (*Node, string) 
 	return node, lastName
 }
 
-func renderStreams(file *File, out *yamlOut, block *Node, types map[string]*Node) error {
+func renderStreams(file *File, out *yamlOut, block *Node, types map[string]*Node, budget *typeBudget) error {
 	if diags := checkStreams(file, types, true); len(diags) != 0 {
 		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
@@ -914,7 +967,7 @@ func renderStreams(file *File, out *yamlOut, block *Node, types map[string]*Node
 				record := resolveRecordType(fullType(entry), types)
 				out.write(entry, entry.Path, "    fields:\n")
 				for _, field := range record.Children {
-					value, err := fieldYAML(file, field, types)
+					value, err := fieldYAML(file, field, field.Path, types, budget)
 					if err != nil {
 						return err
 					}
@@ -926,7 +979,7 @@ func renderStreams(file *File, out *yamlOut, block *Node, types map[string]*Node
 	return nil
 }
 
-func renderAnalytics(file *File, out *yamlOut, block *Node, types map[string]*Node) error {
+func renderAnalytics(file *File, out *yamlOut, block *Node, types map[string]*Node, budget *typeBudget) error {
 	if diags := checkAnalytics(file, types, true); len(diags) != 0 {
 		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
@@ -982,7 +1035,7 @@ func renderAnalytics(file *File, out *yamlOut, block *Node, types map[string]*No
 				record := resolveRecordType(fullType(entry), types)
 				out.write(entry, entry.Path, "    fields:\n")
 				for _, field := range record.Children {
-					value, err := fieldYAML(file, field, types)
+					value, err := fieldYAML(file, field, field.Path, types, budget)
 					if err != nil {
 						return err
 					}

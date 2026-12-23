@@ -184,6 +184,11 @@ var wordings = []wording{
 		Body: "A default is not a literal the language can write.\n\nA default is a string, null, a list, or a record whose values are literals too. A number, a boolean, or a bare name has no default form.",
 	},
 	{
+		Code: CodeTypeExpansionTooLarge,
+		Help: "reduce the number of types that reuse each other",
+		Body: "Named types expand to their fields at every use, so a set of types that keep holding each other can grow far past the size of the file.\n\nThe YAML form has no type registry, so each use is written out in full. Keep a type from holding two fields of the same large type, or give the operations that share it fewer fields.",
+	},
+	{
 		Code:  CodeOutsideBeta,
 		Help:  "use the alpha form of this declaration or wait for the release that adds it",
 		Notes: []string{"the alpha covers exactly what chik/*.yml declares today"},
