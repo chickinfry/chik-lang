@@ -234,4 +234,17 @@ func TestContextualCompletion(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("project capabilities completion excludes hidden control-plane", func(t *testing.T) {
+		source := "project {\n  capabilities: { cap:  }\n}\n"
+		uri := "file:///project/chik/project.chik"
+		doc := newDocument(uri, 1, source)
+		s := &server{documents: map[string]*document{uri: doc}}
+		items := s.completionItems(doc, doc.position(2, 24))
+		for _, item := range items {
+			if item.Label == "control-plane" || item.Label == "platform/control-plane" {
+				t.Fatalf("control-plane must not appear in capabilities completions: %+v", items)
+			}
+		}
+	})
 }
