@@ -120,8 +120,12 @@ func renderProject(file *File, out *yamlOut, block *Node) error {
 		case "clients":
 			clients.printf(entry, "project.clients", "  clients: %s\n", quotedEnumList(child(entry, 0)))
 		case "storage":
+			value := child(entry, 0)
+			if value == nil || value.Kind != NodeTypeRecord {
+				return entryError(file, entry, "storage must be a record")
+			}
 			storage.write(entry, "project.storage", "storage:\n")
-			for _, pair := range child(entry, 0).Children {
+			for _, pair := range value.Children {
 				storage.printf(pair, "project.storage."+pair.Name, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 			}
 		case "kv":
@@ -498,10 +502,10 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 			operationPath := servicePath + "." + operation.Name
 			out.printf(operation, operationPath, "      %s:\n", operation.Name)
 			if operation.Internal {
-				out.write(operation, operationPath+".internal", "        internal: true\n")
+				out.write(operation, operationPath, "        internal: true\n")
 			}
 			if operation.Public {
-				out.write(operation, operationPath+".public", "        public: true\n")
+				out.write(operation, operationPath, "        public: true\n")
 			}
 			// Every parameter belongs to one input mapping. Opening it per
 			// parameter would repeat the key, which YAML rejects.
@@ -510,7 +514,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 				switch part.Kind {
 				case NodeParam:
 					if !inputOpen {
-						out.write(operation, operationPath+".input", "        input:\n")
+						out.write(operation, operationPath, "        input:\n")
 						inputOpen = true
 					}
 					value, err := fieldYAML(file, part, types)
@@ -537,7 +541,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 					if len(part.Children) == 0 {
 						continue
 					}
-					out.write(part, operationPath+".output", "        output:\n")
+					out.write(part, operationPath, "        output:\n")
 					for _, field := range part.Children {
 						value, err := fieldYAML(file, field, types)
 						if err != nil {
@@ -556,7 +560,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 // parser appends each modifier after the element it wraps, so the last node
 // is the outermost one and reading the first alone would drop every modifier.
 func fullType(node *Node) *Node {
-	if len(node.Children) == 0 {
+	if node == nil || len(node.Children) == 0 {
 		return nil
 	}
 	return node.Children[len(node.Children)-1]
@@ -565,7 +569,7 @@ func fullType(node *Node) *Node {
 // innerType returns the type a modifier wraps: the last of its children for
 // the same reason fullType takes the last of a field's.
 func innerType(node *Node) *Node {
-	if len(node.Children) == 0 {
+	if node == nil || len(node.Children) == 0 {
 		return nil
 	}
 	return node.Children[len(node.Children)-1]
@@ -597,7 +601,11 @@ func withOptional(metadata string, optional bool) string {
 // fieldYAML renders a field's metadata: its type, then the optional marker,
 // then the default.
 func fieldYAML(file *File, field *Node, types map[string]*Node) (string, error) {
-	value, err := typeYAML(file, fullType(field), types)
+	return fieldYAMLWithSeen(file, field, types, map[string]bool{})
+}
+
+func fieldYAMLWithSeen(file *File, field *Node, types map[string]*Node, seen map[string]bool) (string, error) {
+	value, err := typeYAML(file, fullType(field), types, seen)
 	if err != nil {
 		return "", err
 	}
@@ -659,52 +667,64 @@ func valueYAML(file *File, node *Node) (string, error) {
 }
 
 // typeYAML renders a type expression as YAML field metadata.
-func typeYAML(file *File, node *Node, types map[string]*Node) (string, error) {
+func typeYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool) (string, error) {
 	if node == nil {
 		return "{type: string}", nil
 	}
 	switch node.Kind {
 	case NodeTypeNullable:
-		inner, err := typeYAML(file, innerType(node), types)
+		inner, err := typeYAML(file, innerType(node), types, seen)
 		if err != nil {
 			return "", err
 		}
 		return strings.TrimSuffix(inner, "}") + ", nullable: true}", nil
 	case NodeTypeList:
-		return listYAML(file, node, types)
+		return listYAML(file, node, types, seen)
 	case NodeTypeRecord:
-		return recordYAML(file, node, types, "object", "fields")
+		return recordYAML(file, node, types, "object", "fields", seen)
 	}
 	if declared := types[node.Name]; declared != nil {
-		return typeYAML(file, innerType(declared), types)
+		if seen[node.Name] {
+			return "", typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", node.Name))
+		}
+		seen[node.Name] = true
+		defer delete(seen, node.Name)
+		return typeYAML(file, innerType(declared), types, seen)
 	}
 	return fmt.Sprintf("{type: %s}", node.Name), nil
 }
 
 // listYAML renders an object list. The item fields come from the element
 // record, expanded in place when the element names a declared type.
-func listYAML(file *File, node *Node, types map[string]*Node) (string, error) {
+func listYAML(file *File, node *Node, types map[string]*Node, seen map[string]bool) (string, error) {
 	element := innerType(node)
-	record := resolveRecordType(element, types)
+	record, name := resolveNamedRecordType(element, types)
 	if record == nil {
-		name := "this element"
+		label := "this element"
 		if element != nil && element.Name != "" {
-			name = element.Name
+			label = element.Name
 		}
-		return "", typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", name))
+		return "", typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", label))
 	}
-	return recordYAML(file, record, types, "list", "items")
+	if name != "" {
+		if seen[name] {
+			return "", typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", name))
+		}
+		seen[name] = true
+		defer delete(seen, name)
+	}
+	return recordYAML(file, record, types, "list", "items", seen)
 }
 
-func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string) (string, error) {
+func recordYAML(file *File, record *Node, types map[string]*Node, kind, key string, seen map[string]bool) (string, error) {
 	parts := make([]string, 0, len(record.Children))
-	seen := map[string]bool{}
+	seenFields := map[string]bool{}
 	for _, field := range record.Children {
-		if seen[field.Name] {
+		if seenFields[field.Name] {
 			return "", entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
 		}
-		seen[field.Name] = true
-		value, err := fieldYAML(file, field, types)
+		seenFields[field.Name] = true
+		value, err := fieldYAMLWithSeen(file, field, types, seen)
 		if err != nil {
 			return "", err
 		}
@@ -716,9 +736,13 @@ func recordYAML(file *File, record *Node, types map[string]*Node, kind, key stri
 func renderClients(file *File, out *yamlOut, block *Node) error {
 	out.write(block, "clients", "clients:\n")
 	for _, entry := range block.Children {
+		record := child(entry, 0)
+		if record == nil || record.Kind != NodeTypeRecord {
+			return entryError(file, entry, "client entry must be a record")
+		}
 		clientPath := declaredPath(entry, "clients")
 		out.printf(entry, clientPath, "  %s:\n", entry.Name)
-		for _, field := range child(entry, 0).Children {
+		for _, field := range record.Children {
 			if field.Name == "template" || field.Name == "api" {
 				out.printf(field, declaredPath(field, clientPath), "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
 				continue
@@ -831,22 +855,32 @@ func renderAuth(file *File, out *yamlOut, block *Node) error {
 // resolveRecordType follows named type references (including aliases) until it
 // reaches a record node, stopping on a cycle or an unknown/non-record type.
 func resolveRecordType(node *Node, types map[string]*Node) *Node {
+	record, _ := resolveNamedRecordType(node, types)
+	return record
+}
+
+// resolveNamedRecordType follows named type references to a record node and
+// also returns the last named declaration followed, so list rendering can
+// detect cycles that pass through the resolved record.
+func resolveNamedRecordType(node *Node, types map[string]*Node) (*Node, string) {
 	visited := map[string]bool{}
+	lastName := ""
 	for node != nil && node.Kind == NodeTypeRef {
 		if visited[node.Name] {
-			return nil
+			return nil, ""
 		}
 		visited[node.Name] = true
 		declared := types[node.Name]
 		if declared == nil {
-			return nil
+			return nil, ""
 		}
+		lastName = node.Name
 		node = fullType(declared)
 	}
 	if node == nil || node.Kind != NodeTypeRecord {
-		return nil
+		return nil, ""
 	}
-	return node
+	return node, lastName
 }
 
 func renderStreams(file *File, out *yamlOut, block *Node, types map[string]*Node) error {

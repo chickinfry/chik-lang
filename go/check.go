@@ -44,8 +44,12 @@ func (c *checker) capabilities() {
 			if entry.Name != "capabilities" {
 				continue
 			}
+			value := child(entry, 0)
+			if value == nil || value.Kind != NodeTypeRecord {
+				continue
+			}
 			seen := map[string]bool{}
-			for _, name := range child(entry, 0).Children {
+			for _, name := range value.Children {
 				if seen[name.Name] {
 					c.report(CodeDuplicateName, "project.capabilities."+name.Name, name, "this capability name appears more than once")
 					continue

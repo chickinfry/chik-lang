@@ -22,9 +22,12 @@ type SourcePosition struct {
 	// (with ".operations.<op>.one_of" for one_of diagnostics),
 	// "clients.<name>", "auth.<key>", "streams.<name>", "collection.<key>",
 	// "events.<name>", "surveys.<name>", and "jobs.<name>". Synthesized YAML
-	// headers such as generation and generation.server report "project".
-	// Project paths use the diagnostic names and cannot be passed directly to
-	// RoleForPath.
+	// headers report the enclosing declaration (such as "project" for
+	// generation and generation.server, or "services.<service>.<op>" for
+	// input, output, public, and internal). Nested record fields rendered on
+	// one line report the outer field path. Project paths cannot be passed
+	// directly to RoleForPath, and returned paths cannot be passed directly to
+	// Edit.
 	Path string
 }
 
