@@ -28,6 +28,7 @@ func Check(file *File) []Diagnostic {
 	c.diags = append(c.diags, checkStreams(c.file, types, false)...)
 	c.diags = append(c.diags, checkAnalytics(c.file, types, false)...)
 	c.diags = append(c.diags, checkSurveys(c.file)...)
+	c.diags = append(c.diags, checkSchemaTables(c.file)...)
 	return c.diags
 }
 
@@ -272,6 +273,42 @@ func isReservedStreamIdent(name string) bool {
 	return name == "constructor" || name == "prototype"
 }
 
+// isReservedTableName reports whether generated code already uses the name on
+// a database handle, so a table of that name cannot be addressed.
+func isReservedTableName(name string) bool {
+	return name == "default" || name == "transaction"
+}
+
+// checkSchemaTables rejects table names that generated code reserves. The
+// database handle exposes "transaction" as a method and "default" as the name
+// of the default database.
+func checkSchemaTables(file *File) []Diagnostic {
+	var diags []Diagnostic
+	for _, block := range file.Root.Children {
+		if block.Kind != NodeSchemaBlock {
+			continue
+		}
+		for _, entry := range block.Children {
+			if entry.Name != "tables" {
+				continue
+			}
+			for _, table := range entry.Children {
+				if !isReservedTableName(table.Name) {
+					continue
+				}
+				start := table.Range.Start
+				end := Pos{Line: start.Line, Column: start.Column + len([]rune(table.Name))}
+				diags = append(diags, Diagnostic{
+					Code: CodeReservedName, Severity: "error", Path: table.Path,
+					Message: fmt.Sprintf("table name %q is reserved", table.Name),
+					Range:   Range{Start: start, End: end},
+				})
+			}
+		}
+	}
+	return diags
+}
+
 type recordResolveStatus int
 
 const (
@@ -414,7 +451,7 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 						!lowerSnake.MatchString(value.Tokens[0].Text) || len(value.Tokens[0].Text) > 63 {
 						effectiveTable = ""
 						report(CodeInvalidName, entry.Path, entry.Range, "table must be a quoted lower_snake_case string of at most 63 characters")
-					} else if isReservedStreamIdent(value.Tokens[0].Text) {
+					} else if isReservedStreamIdent(value.Tokens[0].Text) || isReservedTableName(value.Tokens[0].Text) {
 						effectiveTable = ""
 						report(CodeReservedName, entry.Path, entry.Range, fmt.Sprintf("table name %q is reserved", value.Tokens[0].Text))
 					} else {

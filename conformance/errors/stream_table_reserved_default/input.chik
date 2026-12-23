@@ -1,0 +1,7 @@
+streams {
+  page_views {
+    retention_days: 30
+    table: "default"
+    fields: { page: string }
+  }
+}

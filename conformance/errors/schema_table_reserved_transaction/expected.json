@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0203",
+      "severity": "error",
+      "path": "database.tables.transaction",
+      "range": {
+        "start": {"line": 9, "column": 5},
+        "end": {"line": 9, "column": 16}
+      }
+    }
+  ]
+}

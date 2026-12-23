@@ -1,0 +1,10 @@
+database {
+  profile: "postgresql"
+  tables {
+    default {
+      columns {
+        id: { type: id, primary_key: true }
+      }
+    }
+  }
+}

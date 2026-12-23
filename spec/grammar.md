@@ -301,7 +301,8 @@ and optional `table` and `partition_by` settings.
 - Stream names must be unique `lower_snake_case` identifiers of at most 32
   characters and cannot be `constructor` or `prototype`.
 - `table` defaults to the stream name, must be a `lower_snake_case` identifier
-  of at most 63 characters (not `constructor` or `prototype`), and must be
+  of at most 63 characters (not `constructor`, `prototype`, `default`, or
+  `transaction`), and must be
   unique across all streams in the file (including implicit defaults).
 - `partition_by` defaults to `["organization_id", "event_date"]`, and when
   written must be exactly `["organization_id", "event_date"]`.

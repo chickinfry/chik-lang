@@ -109,6 +109,11 @@ Every YAML column key maps one to one: `type`, `primary_key`, `nullable`,
 A column's `primary_key: true` and a table's `primary_key` list are two
 spellings of one declaration; write one of them, not both.
 
+A table name cannot be `default` or `transaction`. The generated database
+handle already uses both: `transaction` is the method that runs several writes
+as one unit, and `default` is the name of the default database. Such a name is
+reported as `CHK0203` at the table name.
+
 A check predicate keeps the typed tree shape from YAML: `column`, `all`, `any`,
 `not`, `when`, `then`, `in`, `eq`, `ne`, `lt`, `lte`, `gt`, `gte`,
 `is_null`, `non_blank`.
