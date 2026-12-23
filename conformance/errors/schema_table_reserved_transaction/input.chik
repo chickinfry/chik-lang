@@ -1,0 +1,15 @@
+database {
+  profile: "postgresql"
+  tables {
+    members {
+      columns {
+        id: { type: id, primary_key: true }
+      }
+    }
+    transaction {
+      columns {
+        id: { type: id, primary_key: true }
+      }
+    }
+  }
+}
