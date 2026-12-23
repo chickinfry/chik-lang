@@ -128,8 +128,10 @@ func TestCompletionCases(t *testing.T) {
 			uri := "file:///project/chik/api.chik"
 			s.documents[uri] = newDocument(uri, 1, string(source))
 
+			doc := s.documents[uri]
+			position := doc.position(expected.Position.Line, expected.Position.Column)
 			labels := map[string]bool{}
-			for _, item := range s.completionItems() {
+			for _, item := range s.completionItems(doc, position) {
 				labels[item.Label] = true
 			}
 			for _, want := range expected.Includes {
