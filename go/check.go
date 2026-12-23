@@ -502,7 +502,7 @@ func checkEnums(file *File) []Diagnostic {
 				case "capabilities":
 					if requireRecord(path, "capabilities", entry) {
 						for _, pair := range value.Children {
-							add(checkEnumValue("project.capabilities", "capabilities", path+"."+pair.Name, child(pair, 0)))
+							add(checkCapabilityValue(path+"."+pair.Name, child(pair, 0), file.Tokens))
 						}
 					}
 				}

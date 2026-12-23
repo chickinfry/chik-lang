@@ -276,9 +276,8 @@ func TestHyphenatedValuesAndEdgeCases(t *testing.T) {
 		}
 		for _, bad := range []struct{ input, forbid string }{
 			{`project { name: "demo", capabilities: { control_plane: "control-plane" } }`, ""},
-			{`project { name: "demo", capabilities: { control_plane: "platform/control-plane" } }`, "control-plane"},
-			{`project { name: "demo", capabilities: { control_plane: platform/control-plane } }`, "control-plane"},
 			{`project { name: "demo", capabilities: { control_plane: other } }`, "control-plane"},
+			{`project { name: "demo", capabilities: { control_plane: "other" } }`, "control-plane"},
 		} {
 			parsed := Parse("chik/project.chik", bad.input+"\n")
 			if len(parsed.Diagnostics) == 0 {
@@ -287,6 +286,65 @@ func TestHyphenatedValuesAndEdgeCases(t *testing.T) {
 			if bad.forbid != "" && strings.Contains(parsed.Diagnostics[0].Message, bad.forbid) {
 				t.Fatalf("%q error leaked hidden value: %+v", bad.input, parsed.Diagnostics[0])
 			}
+			if strings.Contains(parsed.Diagnostics[0].Help, "remove any double quotes") {
+				t.Fatalf("%q help told user to remove quotes on unknown capability: %+v", bad.input, parsed.Diagnostics[0])
+			}
+		}
+
+		// Legacy platform/control-plane (quoted and unquoted) is rejected,
+		// guides the user directly to control-plane in the first error, and
+		// following that guidance produces a valid declaration.
+		for _, tc := range []struct {
+			name, input, wantHelp string
+		}{
+			{
+				name:     "quoted legacy value",
+				input:    "project {\n  name: \"demo\"\n  capabilities: { control_plane: \"platform/control-plane\" }\n}\n",
+				wantHelp: `replace "platform/control-plane" with control-plane`,
+			},
+			{
+				name:     "unquoted legacy value",
+				input:    "project {\n  name: \"demo\"\n  capabilities: { control_plane: platform/control-plane }\n}\n",
+				wantHelp: "replace platform/control-plane with control-plane",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				parsed := Parse("chik/project.chik", tc.input)
+				if len(parsed.Diagnostics) == 0 {
+					t.Fatalf("%s unexpectedly passed", tc.name)
+				}
+				first := parsed.Diagnostics[0]
+				if first.Code != CodeInvalidModifier || !strings.Contains(first.Message, "control-plane") || first.Help != tc.wantHelp {
+					t.Fatalf("first diagnostic = %+v, want CHK0303 guiding to control-plane with help %q", first, tc.wantHelp)
+				}
+				if strings.Contains(first.Help, "remove any double quotes") || strings.Contains(first.Help, "remove the double quotes") {
+					t.Fatalf("first diagnostic must not tell user to only remove quotes: %+v", first)
+				}
+				if _, ok := EnumValues("project.capabilities"); ok {
+					t.Fatal("project.capabilities must stay hidden from EnumValues")
+				}
+				fixed := strings.Replace(tc.input, `"platform/control-plane"`, "control-plane", 1)
+				fixed = strings.Replace(fixed, "platform/control-plane", "control-plane", 1)
+				reparsed := Parse("chik/project.chik", fixed)
+				if len(reparsed.Diagnostics) != 0 {
+					t.Fatalf("fixed declaration failed:\n%s\ndiags: %+v", fixed, reparsed.Diagnostics)
+				}
+				if _, err := ToYAML(reparsed); err != nil {
+					t.Fatalf("fixed declaration ToYAML failed: %v", err)
+				}
+			})
+		}
+
+		// Quoted unknown value with non-bare characters lists allowed values
+		// without telling the user to remove quotes.
+		nonBare := Parse("chik/project.chik", "project {\n  server: \"foo/bar\"\n}\n")
+		if len(nonBare.Diagnostics) == 0 {
+			t.Fatal(`server: "foo/bar" unexpectedly passed`)
+		}
+		if strings.Contains(nonBare.Diagnostics[0].Message, "without quotes") ||
+			strings.Contains(nonBare.Diagnostics[0].Help, "remove the double quotes") ||
+			!strings.Contains(nonBare.Diagnostics[0].Help, "choose one of: typescript") {
+			t.Fatalf("unexpected diagnostic for non-bare quoted enum value: %+v", nonBare.Diagnostics[0])
 		}
 	})
 }
