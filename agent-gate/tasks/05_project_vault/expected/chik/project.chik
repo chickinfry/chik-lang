@@ -1,5 +1,5 @@
 project {
   name: "vaulted"
-  server: "typescript"
-  vault: "chickinfry"
+  server: typescript
+  vault: chickinfry
 }

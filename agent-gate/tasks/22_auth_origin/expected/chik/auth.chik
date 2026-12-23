@@ -1,4 +1,4 @@
 auth {
-  methods: ["email-password"]
+  methods: [email-password]
   origins: ["https://app.example.test"]
 }

@@ -105,6 +105,20 @@ const sample = [
   "  methods: [email-password, google]",
   "  signup: invite-only",
   "}",
+  "project {",
+  "  clients: [go, typescript]",
+  "}",
+  "databases {",
+  "  main {",
+  "    tables {",
+  "      posts {",
+  "        columns {",
+  "          author: { type: id, references: { auth: user } }",
+  "        }",
+  "      }",
+  "    }",
+  "  }",
+  "}",
 ].join("\n");
 
 const cases = [
@@ -128,6 +142,9 @@ const cases = [
   ["save(", "entity.name.function.chik"],
   ["null", "constant.language.boolean.chik"],
   ["invite-only", "support.type.chik"],
+  ["email-password", "support.type.chik"],
+  ["clients: [", "variable.other.property.chik"],
+  ["auth: user", "variable.other.property.chik"],
 ];
 
 for (const [needle, expected] of cases) {

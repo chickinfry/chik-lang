@@ -450,7 +450,7 @@ func TestStreamTransactionImplicitAndExplicitTable(t *testing.T) {
 		t.Fatalf("ToYAML rejected explicit table override: %v", err)
 	}
 
-	schema := Parse("chik/schema.chik", "database {\n  profile: \"postgresql\"\n  tables {\n    transaction {\n      columns { id: { type: id, primary_key: true } }\n    }\n  }\n}\n")
+	schema := Parse("chik/schema.chik", "databases {\n  main {\n    profile: postgresql\n    tables {\n      transaction {\n        columns { id: { type: id, primary_key: true } }\n      }\n    }\n  }\n}\n")
 	if _, err := ToYAML(schema); err == nil || !strings.Contains(err.Error(), `table name "transaction" is reserved`) {
 		t.Fatalf("renderSchema must reject reserved table name transaction: %v", err)
 	}

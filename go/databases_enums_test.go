@@ -290,3 +290,143 @@ func TestHyphenatedValuesAndEdgeCases(t *testing.T) {
 		}
 	})
 }
+
+func TestEveryEnumKeyIsCheckedByChecker(t *testing.T) {
+	fixtures := map[string]struct {
+		path, quoted, bogus string
+	}{
+		"project.server":                 {"chik/project.chik", `project { server: "typescript" }`, `project { server: bogus }`},
+		"project.clients":                {"chik/project.chik", `project { clients: ["go"] }`, `project { clients: [bogus] }`},
+		"project.storage":                {"chik/project.chik", `project { storage: { a: "s3" } }`, `project { storage: { a: bogus } }`},
+		"project.kv":                     {"chik/project.chik", `project { kv: { a: "results" } }`, `project { kv: { a: bogus } }`},
+		"project.vault":                  {"chik/project.chik", `project { vault: "chickinfry" }`, `project { vault: bogus }`},
+		"project.realtime":               {"chik/project.chik", `project { realtime: "chickinfry" }`, `project { realtime: bogus }`},
+		"project.capabilities":           {"chik/project.chik", `project { capabilities: { c: "control-plane" } }`, `project { capabilities: { c: bogus } }`},
+		"databases.profile":              {"chik/schema.chik", `databases { main { profile: "postgresql" } }`, `databases { main { profile: bogus } }`},
+		"databases.column.type":          {"chik/schema.chik", `databases { main { tables { t { columns { id: { type: "id" } } } } } }`, `databases { main { tables { t { columns { id: { type: bogus } } } } } }`},
+		"databases.default.kind":         {"chik/schema.chik", `databases { main { tables { t { columns { id: { type: id, default: { kind: "uuid" } } } } } } }`, `databases { main { tables { t { columns { id: { type: id, default: { kind: bogus } } } } } } }`},
+		"databases.references.auth":      {"chik/schema.chik", `databases { main { tables { t { columns { author: { type: id, references: { auth: "user" } } } } } } }`, `databases { main { tables { t { columns { author: { type: id, references: { auth: bogus } } } } } } }`},
+		"clients.template":               {"chik/clients.chik", `clients { w: { template: "typescript" } }`, `clients { w: { template: bogus } }`},
+		"clients.api":                    {"chik/clients.chik", `clients { w: { api: "full" } }`, `clients { w: { api: bogus } }`},
+		"auth.methods":                   {"chik/auth.chik", `auth { methods: ["email-password"] }`, `auth { methods: [bogus] }`},
+		"auth.account_linking":           {"chik/auth.chik", `auth { account_linking: "manual" }`, `auth { account_linking: bogus }`},
+		"auth.signup":                    {"chik/auth.chik", `auth { signup: "open" }`, `auth { signup: bogus }`},
+		"auth.email.verification":        {"chik/auth.chik", `auth { email: { verification: "off" } }`, `auth { email: { verification: bogus } }`},
+		"auth.email.transport":           {"chik/auth.chik", `auth { email: { transport: "platform" } }`, `auth { email: { transport: bogus } }`},
+		"auth.rate_limits.signup":        {"chik/auth.chik", `auth { rate_limits: { signup: "off" } }`, `auth { rate_limits: { signup: bogus } }`},
+		"auth.rate_limits.signup.signal": {"chik/auth.chik", `auth { rate_limits: { signup: { signal: "email" } } }`, `auth { rate_limits: { signup: { signal: bogus } } }`},
+		"analytics.collection.consent":   {"chik/analytics.chik", `analytics { collection { consent: "required" } }`, `analytics { collection { consent: bogus } }`},
+		"surveys.question.type":          {"chik/surveys.chik", `surveys { s { locales: ["en"], questions { q { type: "score", question: { en: "Q" } } } } }`, `surveys { s { locales: ["en"], questions { q { type: bogus, question: { en: "Q" } } } } }`},
+		"jobs.schedule.preset":           {"chik/jobs.chik", `jobs { j { operation: "a.b"; schedule: { preset: "hourly" } } }`, `jobs { j { operation: "a.b"; schedule: { preset: bogus } } }`},
+	}
+
+	allKeys := map[string]bool{}
+	for k := range enumValues {
+		allKeys[k] = true
+	}
+	for k := range hiddenEnumValues {
+		allKeys[k] = true
+	}
+	for key := range allKeys {
+		tc, ok := fixtures[key]
+		if !ok {
+			t.Errorf("enum key %q has no checker coverage test fixture", key)
+			continue
+		}
+		t.Run(key, func(t *testing.T) {
+			quoted := Parse(tc.path, tc.quoted+"\n")
+			if findDiagnostic(quoted, CodeInvalidModifier) == nil {
+				t.Errorf("%s quoted value was not rejected with CHK0303: %+v", key, quoted.Diagnostics)
+			}
+			bogus := Parse(tc.path, tc.bogus+"\n")
+			if findDiagnostic(bogus, CodeInvalidModifier) == nil {
+				t.Errorf("%s bogus value was not rejected with CHK0303: %+v", key, bogus.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestScalarInListOrRecordIsRejected(t *testing.T) {
+	cases := []struct{ name, path, src string }{
+		{"project clients scalar", "chik/project.chik", `project { clients: "go" }`},
+		{"project secrets scalar", "chik/project.chik", `project { secrets: "API_KEY" }`},
+		{"project storage scalar", "chik/project.chik", `project { storage: "s3" }`},
+		{"project kv scalar", "chik/project.chik", `project { kv: "results" }`},
+		{"project ai scalar", "chik/project.chik", `project { ai: "gateway" }`},
+		{"project capabilities scalar", "chik/project.chik", `project { capabilities: "control-plane" }`},
+		{"clients app scalar", "chik/clients.chik", `clients { web: "typescript" }`},
+		{"clients auth scalar", "chik/clients.chik", `clients { web: { template: typescript, auth: "x" } }`},
+		{"clients redirect_uris scalar", "chik/clients.chik", `clients { web: { template: typescript, auth: { redirect_uris: "https://a.test" } } }`},
+		{"auth methods scalar", "chik/auth.chik", `auth { methods: "email-password" }`},
+		{"auth origins scalar", "chik/auth.chik", `auth { origins: "https://a.test" }`},
+		{"auth session scalar", "chik/auth.chik", `auth { session: 10 }`},
+		{"auth email scalar", "chik/auth.chik", `auth { email: "off" }`},
+		{"auth rate_limits scalar", "chik/auth.chik", `auth { rate_limits: "off" }`},
+		{"auth vendor scalar", "chik/auth.chik", `auth { vendor: "clerk" }`},
+		{"jobs schedule scalar", "chik/jobs.chik", `jobs { j { operation: "a.b"; schedule: "hourly" } }`},
+		{"jobs input scalar", "chik/jobs.chik", `jobs { j { operation: "a.b"; schedule: { preset: hourly }; input: "x" } }`},
+		{"schema column scalar", "chik/schema.chik", `databases { main { tables { t { columns { id: id } } } } }`},
+		{"schema default scalar", "chik/schema.chik", `databases { main { tables { t { columns { id: { type: id, default: uuid } } } } } }`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			file := Parse(tc.path, tc.src+"\n")
+			if findDiagnostic(file, CodeInvalidModifier) == nil {
+				t.Fatalf("expected CHK0303 for %q, got %+v", tc.src, file.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestJobsInputHyphenatedAndFormatSpacedMinus(t *testing.T) {
+	src := "jobs {\n  j {\n    operation: \"a.b\"\n    schedule: { preset: hourly }\n    input: { mode: email-password }\n  }\n}\n"
+	file := Parse("chik/jobs.chik", src)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("Parse diagnostics: %+v", file.Diagnostics)
+	}
+	out, err := ToYAML(file)
+	if err != nil {
+		t.Fatalf("ToYAML failed: %v", err)
+	}
+	if !strings.Contains(string(out), `"mode": "email-password"`) {
+		t.Fatalf("expected hyphenated input as string, got:\n%s", out)
+	}
+
+	spaced := "auth {\n  signup: a - b\n}\n"
+	if got := Format(Parse("chik/auth.chik", spaced)); got != spaced {
+		t.Fatalf("Format glued spaced minus:\nwant: %q\ngot:  %q", spaced, got)
+	}
+}
+
+func TestConvertProjectRejectsLegacyCapabilityClearly(t *testing.T) {
+	yaml := "project:\n  name: demo\ncapabilities:\n  control_plane: platform/control-plane\n"
+	out, diags := Convert("project", []byte(yaml))
+	if out != "" || len(diags) == 0 {
+		t.Fatalf("expected refusal, got %q, %+v", out, diags)
+	}
+	if !strings.Contains(diags[0].Message, `"platform/control-plane"`) {
+		t.Fatalf("truncated error message: %+v", diags[0])
+	}
+}
+
+func TestContextualDiagnosticHelp(t *testing.T) {
+	cases := []struct {
+		name, path, src, wantHelp string
+	}{
+		{"old database block", "chik/schema.chik", "database {}\n", "databases { main { ... } }"},
+		{"missing main", "chik/schema.chik", "databases {}\n", "main"},
+		{"quoted enum", "chik/project.chik", "project {\n  server: \"typescript\"\n}\n", "remove the double quotes"},
+		{"unknown enum", "chik/project.chik", "project {\n  server: ruby\n}\n", "choose one of"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rendered := Render(Parse(tc.path, tc.src))
+			if !strings.Contains(rendered, tc.wantHelp) {
+				t.Fatalf("rendered output missing help %q:\n%s", tc.wantHelp, rendered)
+			}
+			if strings.Contains(rendered, "remove the modifier") || strings.Contains(rendered, "write an identifier") {
+				t.Fatalf("rendered output still has misleading catalog help:\n%s", rendered)
+			}
+		})
+	}
+}

@@ -230,6 +230,7 @@ func (p *parser) block() *Node {
 		p.diags = append(p.diags, Diagnostic{
 			Code: CodeExpectedName, Severity: "error", Path: "database",
 			Message: "database { ... } is no longer accepted; write databases { main { ... } }",
+			Help:    "wrap the database settings inside databases { main { ... } }",
 			Range:   nodeRange(start, start),
 		})
 		// Keep the old body in the tree so positions stay intact and avoid
@@ -282,11 +283,23 @@ func (p *parser) block() *Node {
 				continue
 			}
 			if p.at().Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == ":" {
-				p.fail(CodeExpectedName, sourceName(kind), "databases holds named database blocks such as main { ... }")
+				token := p.at()
+				p.diags = append(p.diags, Diagnostic{
+					Code: CodeExpectedName, Severity: "error", Path: sourceName(kind),
+					Message: "databases holds named database blocks such as main { ... }",
+					Help:    "place database settings inside a named block such as main { ... }",
+					Range:   nodeRange(token, token),
+				})
 				node.Children = append(node.Children, p.entries(sourceName(kind))...)
 				continue
 			}
-			p.fail(CodeExpectedName, sourceName(kind), "expected a named database block such as main { ... }")
+			token := p.at()
+			p.diags = append(p.diags, Diagnostic{
+				Code: CodeExpectedName, Severity: "error", Path: sourceName(kind),
+				Message: "expected a named database block such as main { ... }",
+				Help:    "declare databases { main { ... } }",
+				Range:   nodeRange(token, token),
+			})
 			p.next()
 		}
 	case NodeRoutesBlock:

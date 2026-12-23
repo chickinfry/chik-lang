@@ -1,4 +1,4 @@
 project {
   name: "blog"
-  server: "typescript"
+  server: typescript
 }

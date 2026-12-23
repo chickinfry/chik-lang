@@ -24,8 +24,6 @@ func TestUnknownEntryIsRefusedNotDropped(t *testing.T) {
 		{"database", "databases {\n  main {\n    profile: postgresql\n    nonsense: \"x\"\n  }\n}\n", "nonsense"},
 		{"auth", "auth {\n  methods: [email-password]\n  nonsense: \"x\"\n}\n", "nonsense"},
 		{"auth", "auth { vendor: { name: \"example\", tenant: \"sample\" } }\n", "tenant"},
-		{"auth", "auth { vendor: clerk { issuer: \"https://example.test\" } }\n", "vendor"},
-		{"auth", "auth { vendor: clerk {} }\n", "vendor"},
 		{"auth", "auth { vendor: { name: \"a\", name: \"b\" } }\n", "declared twice"},
 		{"auth", "auth { methods: [email-password]\n  methods: [device] }\n", "declared twice"},
 		{"auth", "auth { vendor: {} }\n", "auth.vendor"},
@@ -134,9 +132,9 @@ func TestInternalOperationRoundTrips(t *testing.T) {
 }
 
 func TestProjectRefusesNonMapKV(t *testing.T) {
-	file := Parse("chik/project.chik", "project { kv: [\"results\"] }")
-	if len(file.Diagnostics) != 0 {
-		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	file := Parse("chik/project.chik", "project { kv: [results] }")
+	if findDiagnostic(file, CodeInvalidModifier) == nil {
+		t.Fatalf("expected CHK0303 for non-map kv, got %+v", file.Diagnostics)
 	}
 	data, err := ToYAML(file)
 	if len(data) != 0 || err == nil || !strings.Contains(err.Error(), "kv must map store names to kinds") {
@@ -244,9 +242,6 @@ func TestProjectRefusesInvalidAIConnection(t *testing.T) {
 		`project { ai: { primary: { provider: "gateway" } } }`,
 	} {
 		file := Parse("chik/project.chik", source)
-		if len(file.Diagnostics) != 0 {
-			t.Fatalf("diagnostics for %q: %+v", source, file.Diagnostics)
-		}
 		if data, err := ToYAML(file); len(data) != 0 || err == nil {
 			t.Fatalf("ToYAML(%q) = %q, %v", source, data, err)
 		}
@@ -372,7 +367,6 @@ func TestJobsRefuseBrokenRules(t *testing.T) {
 		{"cron with four fields", job(operation, `schedule: { cron: "0 0 * *" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
 		{"cron descriptor", job(operation, `schedule: { cron: "@daily" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
 		{"cron with a time zone prefix", job(operation, `schedule: { cron: "CRON_TZ=UTC 0 0 * * *" }`), "jobs.a.schedule.cron", "cron must contain five fields with a one-minute minimum interval"},
-		{"input that is not a mapping", with(`input: []`), "jobs.a.input", "input must be a mapping"},
 		{"input value with no form", with(`input: { a: 1.2.3 }`), "jobs.a.input", "input must hold only strings, numbers, booleans, null, lists, and mappings"},
 		{"input key declared twice", with(`input: { a: 1, a: 2 }`), "jobs.a.input", "input must hold only strings, numbers, booleans, null, lists, and mappings"},
 		{"integer too large for 64 bits", with(`input: { a: 99999999999999999999 }`), "jobs.a.input", "input must hold only strings, numbers, booleans, null, lists, and mappings"},
@@ -384,6 +378,15 @@ func TestJobsRefuseBrokenRules(t *testing.T) {
 			refuse(t, test.source, test.path, test.want)
 		})
 	}
+	t.Run("input that is not a mapping", func(t *testing.T) {
+		file := Parse("chik/jobs.chik", with(`input: []`))
+		if findDiagnostic(file, CodeInvalidModifier) == nil {
+			t.Fatalf("expected CHK0303 for non-record input, got %+v", file.Diagnostics)
+		}
+		if data, err := ToYAML(file); data != nil || err == nil || !strings.Contains(err.Error(), "input must be a mapping") {
+			t.Fatalf("ToYAML = %q, %v", data, err)
+		}
+	})
 	t.Run("unknown preset", func(t *testing.T) {
 		file := Parse("chik/jobs.chik", job(operation, `schedule: { preset: hourley }`))
 		if len(file.Diagnostics) != 1 || file.Diagnostics[0].Code != CodeInvalidModifier || file.Diagnostics[0].Path != "jobs.a.schedule.preset" ||

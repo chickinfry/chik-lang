@@ -1231,10 +1231,17 @@ func jobInput(out *strings.Builder, node *Node) bool {
 		out.WriteString("]")
 		return true
 	case NodeTypeRef:
-		if len(node.Tokens) != 1 {
+		if len(node.Tokens) == 0 {
 			return false
 		}
 		token := node.Tokens[0]
+		if len(node.Tokens) > 1 {
+			if token.Kind == Ident && node.Name != "" {
+				fmt.Fprintf(out, "%q", node.Name)
+				return true
+			}
+			return false
+		}
 		switch token.Kind {
 		case String:
 			fmt.Fprintf(out, "%q", token.Text)
