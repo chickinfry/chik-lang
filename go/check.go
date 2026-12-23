@@ -106,6 +106,9 @@ func (c *checker) types() {
 	graph := map[string][]string{}
 	optionalTypes := map[string]bool{}
 	var outputRefs []*Node
+	// The stream and analytics checks refuse a repeated marker with their own
+	// field rule, so it is reported here for types and operations only.
+	oneMarker := false
 	seenNodes := map[*Node]bool{}
 	var walk func(node *Node, output bool)
 	walk = func(node *Node, output bool) {
@@ -113,6 +116,11 @@ func (c *checker) types() {
 			return
 		}
 		seenNodes[node] = true
+		if oneMarker && node.Kind == NodeTypeNullable && innerType(node).Kind == NodeTypeNullable {
+			end := node.Range.End
+			c.reportAt(CodeInvalidModifier, node.Path, Range{Start: Pos{Line: end.Line, Column: end.Column - 1}, End: end},
+				"a type takes one ? marker")
+		}
 		output = output || node.Kind == NodeResult
 		if node.Optional && c.currentType != "" {
 			optionalTypes[c.currentType] = true
@@ -131,6 +139,7 @@ func (c *checker) types() {
 		}
 	}
 	for _, block := range c.file.Root.Children {
+		oneMarker = block.Kind == NodeTypesBlock || block.Kind == NodeServicesBlock
 		switch block.Kind {
 		case NodeTypesBlock:
 			for _, decl := range block.Children {

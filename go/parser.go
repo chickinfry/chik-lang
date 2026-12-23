@@ -718,10 +718,12 @@ func (p *parser) fields(path string, input bool) []*Node {
 	return nodes
 }
 
-// typeExpr parses a type with its trailing modifiers.
+// typeExpr parses a type with its trailing modifiers. It returns the outermost
+// node: each modifier wraps the type before it and nothing else, so the tree
+// grows by one node for each modifier.
 func (p *parser) typeExpr(path string, input bool) []*Node {
 	token := p.at()
-	var nodes []*Node
+	var node *Node
 	switch {
 	case token.Kind == Ident && p.peek(1).Kind == Punct && p.peek(1).Text == "<":
 		if token.Text == "Page" || token.Text == "map" {
@@ -735,10 +737,10 @@ func (p *parser) typeExpr(path string, input bool) []*Node {
 		p.next()
 		inner := p.typeExpr(path, input)
 		p.expect(">", path)
-		nodes = append(nodes, &Node{Kind: NodeTypeRef, Name: token.Text, Path: path, Children: inner, Range: nodeRange(token, p.at())})
+		node = &Node{Kind: NodeTypeRef, Name: token.Text, Path: path, Children: inner, Range: nodeRange(token, p.at())}
 	case token.Kind == Ident:
 		p.next()
-		nodes = append(nodes, &Node{Kind: NodeTypeRef, Name: token.Text, Path: path, Tokens: []Token{token}, Range: nodeRange(token, token)})
+		node = &Node{Kind: NodeTypeRef, Name: token.Text, Path: path, Tokens: []Token{token}, Range: nodeRange(token, token)}
 	case p.atPunct("{"):
 		start := p.next()
 		record := &Node{Kind: NodeTypeRecord}
@@ -746,7 +748,7 @@ func (p *parser) typeExpr(path string, input bool) []*Node {
 		end := p.at()
 		p.expect("}", path)
 		record.Range = nodeRange(start, end)
-		nodes = append(nodes, record)
+		node = record
 	default:
 		p.fail(CodeExpectedType, path, "expected a type")
 		p.next()
@@ -758,12 +760,21 @@ func (p *parser) typeExpr(path string, input bool) []*Node {
 			p.next()
 			end := p.at()
 			p.expect("]", path)
-			nodes = append(nodes, &Node{Kind: NodeTypeList, Children: nodes, Range: nodeRange(token, end)})
+			node = &Node{Kind: NodeTypeList, Children: []*Node{node}, Range: nodeRange(token, end)}
 		case p.atPunct("?"):
 			end := p.next()
-			nodes = append(nodes, &Node{Kind: NodeTypeNullable, Children: nodes, Range: nodeRange(token, end)})
+			nullable := &Node{Kind: NodeTypeNullable, Children: []*Node{node}, Range: nodeRange(token, end)}
+			if node.Kind == NodeTypeNullable {
+				// Two markers in a row are enough for the checks to refuse the
+				// type; the rest add no node.
+				if innerType(node).Kind == NodeTypeNullable {
+					continue
+				}
+				nullable.Path = path
+			}
+			node = nullable
 		default:
-			return nodes
+			return []*Node{node}
 		}
 	}
 }
