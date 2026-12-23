@@ -70,25 +70,25 @@ events:
 `,
 	}
 	// Legacy extensions are migrated into project.chik as capabilities.
-	if _, diagnostics := Convert("extensions", []byte("extensions:\n  - id: platform/control-plane\n")); len(diagnostics) == 0 {
+	if _, diagnostics := Convert("extensions", []byte("extensions:\n  - id: control-plane\n")); len(diagnostics) == 0 {
 		t.Fatal("Convert accepted the retired extensions role")
-	}
-	fragment, diagnostics := ConvertExtensions([]byte("extensions:\n  - id: platform/control-plane\n"))
-	if len(diagnostics) != 0 {
-		t.Fatalf("extensions refused: %+v", diagnostics)
-	}
-	if !strings.Contains(fragment, "capabilities:") || !strings.Contains(fragment, "control_plane: control-plane") {
-		t.Fatalf("extensions fragment = %q", fragment)
-	}
-	if strings.Contains(fragment, "platform/control-plane") {
-		t.Fatalf("extensions fragment kept the old value: %q", fragment)
-	}
-	if strings.Contains(fragment, "extension") {
-		t.Fatalf("the key must not use the retired word: %q", fragment)
 	}
 	newFragment, diagnostics := ConvertExtensions([]byte("extensions:\n  - id: control-plane\n"))
 	if len(diagnostics) != 0 || newFragment != "  capabilities: { control_plane: control-plane }\n" {
 		t.Fatalf("ConvertExtensions(control-plane) = %q, %+v", newFragment, diagnostics)
+	}
+	for _, bad := range []struct{ name, yaml, want string }{
+		{"old name", "extensions:\n  - id: platform/control-plane\n", `unknown capability "platform/control-plane"`},
+		{"unknown slash id", "extensions:\n  - id: other/thing\n", `unknown capability "other/thing"`},
+		{"spaces in id", "extensions:\n  - id: bad value\n", `unknown capability "bad value"`},
+		{"missing id", "extensions:\n  - {}\n", `unknown capability ""`},
+	} {
+		t.Run("reject_"+bad.name, func(t *testing.T) {
+			fragment, diagnostics := ConvertExtensions([]byte(bad.yaml))
+			if fragment != "" || len(diagnostics) != 1 || diagnostics[0].Code != CodeConvertUnsupported || diagnostics[0].Message != bad.want {
+				t.Fatalf("ConvertExtensions(%s) = %q, %+v, want empty and %q", bad.name, fragment, diagnostics, bad.want)
+			}
+		})
 	}
 
 	for role, source := range cases {
