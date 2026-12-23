@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0303",
+      "severity": "error",
+      "path": "services.s.op.x",
+      "range": {
+        "start": {"line": 4, "column": 20},
+        "end": {"line": 4, "column": 21}
+      }
+    }
+  ]
+}

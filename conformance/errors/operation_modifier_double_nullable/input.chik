@@ -1,0 +1,7 @@
+services {
+  s {
+    operations {
+      op(x: string??) -> {}
+    }
+  }
+}
