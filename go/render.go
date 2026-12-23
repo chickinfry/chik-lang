@@ -21,39 +21,38 @@ import (
 // dropped field would compile into a project that means something else than
 // the file says.
 func ToYAML(file *File) ([]byte, error) {
-	var out strings.Builder
+	yaml, _, err := ToYAMLWithSourceMap(file)
+	return yaml, err
+}
+
+// renderBlock writes one top-level block of the YAML document.
+func renderBlock(file *File, out *yamlOut, block *Node) error {
 	types := declaredTypes(file)
-	for _, block := range file.Root.Children {
-		var err error
-		switch block.Kind {
-		case NodeProjectBlock:
-			err = renderProject(file, &out, block)
-		case NodeSchemaBlock:
-			err = renderSchema(file, &out, block)
-		case NodeTypesBlock:
-			// YAML describes the record at each use, without a type registry.
-		case NodeServicesBlock:
-			err = renderServices(file, &out, block, types)
-		case NodeClientsBlock:
-			err = renderClients(file, &out, block)
-		case NodeAuthBlock:
-			err = renderAuth(file, &out, block)
-		case NodeJobsBlock:
-			err = renderJobs(file, &out, block)
-		case NodeStreamsBlock:
-			err = renderStreams(file, &out, block, types)
-		case NodeAnalyticsBlock:
-			err = renderAnalytics(file, &out, block, types)
-		case NodeSurveysBlock:
-			err = renderSurveys(file, &out, block)
-		default:
-			return nil, fmt.Errorf("%s: no YAML form", block.Kind)
-		}
-		if err != nil {
-			return nil, err
-		}
+	switch block.Kind {
+	case NodeProjectBlock:
+		return renderProject(file, out, block)
+	case NodeSchemaBlock:
+		return renderSchema(file, out, block)
+	case NodeTypesBlock:
+		// YAML describes the record at each use, without a type registry.
+		return nil
+	case NodeServicesBlock:
+		return renderServices(file, out, block, types)
+	case NodeClientsBlock:
+		return renderClients(file, out, block)
+	case NodeAuthBlock:
+		return renderAuth(file, out, block)
+	case NodeJobsBlock:
+		return renderJobs(file, out, block)
+	case NodeStreamsBlock:
+		return renderStreams(file, out, block, types)
+	case NodeAnalyticsBlock:
+		return renderAnalytics(file, out, block, types)
+	case NodeSurveysBlock:
+		return renderSurveys(file, out, block)
+	default:
+		return fmt.Errorf("%s: no YAML form", block.Kind)
 	}
-	return []byte(out.String()), nil
 }
 
 // unknownEntry names a field the .chik form accepts as syntax but has no YAML
@@ -106,24 +105,24 @@ func scalarOf(node *Node) (string, bool) {
 // server and clients under generation, so each part is collected on its own and
 // joined in that order. Writing keys as they appear would nest a key under
 // whichever section the previous key opened.
-func renderProject(file *File, out *strings.Builder, block *Node) error {
-	var project, storage, kv, ai, server, clients, vault, realtime, webPush, capabilities strings.Builder
+func renderProject(file *File, out *yamlOut, block *Node) error {
+	var project, storage, kv, ai, server, clients, vault, realtime, webPush, capabilities yamlOut
 	for _, entry := range block.Children {
 		switch entry.Name {
 		case "name":
 			if value, ok := scalarOf(child(entry, 0)); ok {
-				fmt.Fprintf(&project, "  name: %s\n", value)
+				project.printf(entry, "project.name", "  name: %s\n", value)
 			}
 		case "server":
-			fmt.Fprintf(&server, "    language: %s\n", yamlEnumValue(child(entry, 0)))
+			server.printf(entry, "generation.server.language", "    language: %s\n", yamlEnumValue(child(entry, 0)))
 		case "secrets":
-			fmt.Fprintf(&server, "    secrets: %s\n", listOf(child(entry, 0)))
+			server.printf(entry, "generation.server.secrets", "    secrets: %s\n", listOf(child(entry, 0)))
 		case "clients":
-			fmt.Fprintf(&clients, "  clients: %s\n", quotedEnumList(child(entry, 0)))
+			clients.printf(entry, "generation.clients", "  clients: %s\n", quotedEnumList(child(entry, 0)))
 		case "storage":
-			storage.WriteString("storage:\n")
+			storage.write(entry, "project.storage", "storage:\n")
 			for _, pair := range child(entry, 0).Children {
-				fmt.Fprintf(&storage, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
+				storage.printf(pair, "project.storage."+pair.Name, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 			}
 		case "kv":
 			if kv.Len() != 0 {
@@ -134,10 +133,10 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				return entryError(file, entry, "kv must map store names to kinds")
 			}
 			if len(value.Children) == 0 {
-				kv.WriteString("kv: {}\n")
+				kv.write(entry, "project.kv", "kv: {}\n")
 				continue
 			}
-			kv.WriteString("kv:\n")
+			kv.write(entry, "project.kv", "kv:\n")
 			seen := map[string]bool{}
 			for _, pair := range value.Children {
 				if seen[pair.Name] {
@@ -149,7 +148,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				if !ok || !IsEnumValue("project.kv", val) {
 					return entryError(file, pair, "kv store kinds must be results or counters")
 				}
-				fmt.Fprintf(&kv, "  %q: %q\n", pair.Name, val)
+				kv.printf(pair, "project.kv."+pair.Name, "  %q: %q\n", pair.Name, val)
 			}
 		case "ai":
 			if ai.Len() != 0 {
@@ -161,16 +160,16 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 		case "vault":
 			val := child(entry, 0)
 			if val != nil && val.Kind == NodeTypeRecord && val.Name == "" {
-				vault.WriteString("vault:\n")
+				vault.write(entry, "project.vault", "vault:\n")
 				for _, pair := range val.Children {
-					fmt.Fprintf(&vault, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
+					vault.printf(pair, "project.vault."+pair.Name, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 				}
 			} else if value, ok := enumValue(val); ok {
-				fmt.Fprintf(&vault, "vault: %q\n", value)
+				vault.printf(entry, "project.vault", "vault: %q\n", value)
 			}
 		case "realtime":
 			if value, ok := enumValue(child(entry, 0)); ok {
-				fmt.Fprintf(&realtime, "realtime: %q\n", value)
+				realtime.printf(entry, "project.realtime", "realtime: %q\n", value)
 			}
 		case "web_push":
 			literal := child(entry, 0)
@@ -181,7 +180,7 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 			if webPush.Len() != 0 {
 				return entryError(file, entry, "web_push is declared twice")
 			}
-			fmt.Fprintf(&webPush, "web_push: %s\n", value)
+			webPush.printf(entry, "project.web_push", "web_push: %s\n", value)
 		case "capabilities":
 			// The capability map is name to reviewed identifier. The retired
 			// extensions list had no author handle, so it cannot express this.
@@ -203,10 +202,10 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 				}
 			}
 			if len(value.Children) == 0 {
-				capabilities.WriteString("capabilities: {}\n")
+				capabilities.write(entry, "project.capabilities", "capabilities: {}\n")
 				continue
 			}
-			capabilities.WriteString("capabilities:\n")
+			capabilities.write(entry, "project.capabilities", "capabilities:\n")
 			seen := map[string]bool{}
 			for _, pair := range value.Children {
 				// The YAML decoder reports a duplicate at a line the .chik file
@@ -240,38 +239,38 @@ func renderProject(file *File, out *strings.Builder, block *Node) error {
 					}
 				}
 				seen[pair.Name] = true
-				fmt.Fprintf(&capabilities, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
+				capabilities.printf(pair, "project.capabilities."+pair.Name, "  %s: %s\n", pair.Name, yamlEnumValue(child(pair, 0)))
 			}
 		default:
 			return unknownEntry(file, entry)
 		}
 	}
-	out.WriteString("project:\n")
-	out.WriteString(project.String())
-	out.WriteString(storage.String())
-	out.WriteString(kv.String())
-	out.WriteString(ai.String())
+	out.write(block, "project", "project:\n")
+	out.add(&project)
+	out.add(&storage)
+	out.add(&kv)
+	out.add(&ai)
 	if server.Len() != 0 || clients.Len() != 0 {
-		out.WriteString("generation:\n")
+		out.write(block, "generation", "generation:\n")
 		if server.Len() != 0 {
-			out.WriteString("  server:\n")
-			out.WriteString(server.String())
+			out.write(block, "generation.server", "  server:\n")
+			out.add(&server)
 		}
-		out.WriteString(clients.String())
+		out.add(&clients)
 	}
-	out.WriteString(vault.String())
-	out.WriteString(realtime.String())
-	out.WriteString(webPush.String())
-	out.WriteString(capabilities.String())
+	out.add(&vault)
+	out.add(&realtime)
+	out.add(&webPush)
+	out.add(&capabilities)
 	return nil
 }
 
-func renderAIConnections(file *File, out *strings.Builder, entry *Node) error {
+func renderAIConnections(file *File, out *yamlOut, entry *Node) error {
 	connections := child(entry, 0)
 	if connections == nil || connections.Kind != NodeTypeRecord || connections.Name != "" || len(connections.Children) == 0 {
 		return entryError(file, entry, "ai must contain a named connection")
 	}
-	out.WriteString("ai:\n")
+	out.write(entry, "project.ai", "ai:\n")
 	names := map[string]bool{}
 	for _, connection := range connections.Children {
 		if !lowerSnake.MatchString(connection.Name) || names[connection.Name] {
@@ -283,6 +282,7 @@ func renderAIConnections(file *File, out *strings.Builder, entry *Node) error {
 			return entryError(file, connection, "AI connections must declare provider and snapshot")
 		}
 		values := map[string]string{}
+		fields := map[string]*Node{}
 		for _, field := range record.Children {
 			if field.Name != "provider" && field.Name != "snapshot" {
 				return unknownEntry(file, field)
@@ -292,13 +292,29 @@ func renderAIConnections(file *File, out *strings.Builder, entry *Node) error {
 				return entryError(file, field, "AI connection fields must be nonempty strings declared once")
 			}
 			values[field.Name] = value.Tokens[0].Text
+			fields[field.Name] = field
 		}
 		if len(values) != 2 {
 			return entryError(file, connection, "AI connections must declare provider and snapshot")
 		}
-		fmt.Fprintf(out, "  %q:\n    provider: %q\n    snapshot: %q\n", connection.Name, values["provider"], values["snapshot"])
+		path := "project.ai." + connection.Name
+		out.printf(connection, path, "  %q:\n", connection.Name)
+		out.printf(fields["provider"], path+".provider", "    provider: %q\n", values["provider"])
+		out.printf(fields["snapshot"], path+".snapshot", "    snapshot: %q\n", values["snapshot"])
 	}
 	return nil
+}
+
+// declaredPath is a node's declaration path. The parser leaves it off some
+// nodes, in which case it is the parent's path and the node's name.
+func declaredPath(node *Node, parent string) string {
+	if node.Path != "" {
+		return node.Path
+	}
+	if parent == "" {
+		return node.Name
+	}
+	return parent + "." + node.Name
 }
 
 func child(node *Node, index int) *Node {
@@ -345,7 +361,7 @@ func quotedEnumList(node *Node) string {
 	return "[" + strings.Join(values, ", ") + "]"
 }
 
-func renderSchema(file *File, out *strings.Builder, block *Node) error {
+func renderSchema(file *File, out *yamlOut, block *Node) error {
 	if block.Name == "database" {
 		return entryError(file, block, "database { ... } is no longer accepted; write databases { main { ... } }")
 	}
@@ -365,24 +381,24 @@ func renderSchema(file *File, out *strings.Builder, block *Node) error {
 	if main == nil {
 		return entryError(file, block, "databases requires a main { ... } block")
 	}
-	out.WriteString("database:\n")
+	out.write(main, "databases.main", "database:\n")
 	for _, entry := range main.Children {
 		switch entry.Name {
 		case "profile":
-			fmt.Fprintf(out, "  profile: %s\n", quoteIfString(child(entry, 0)))
+			out.printf(entry, entry.Path, "  profile: %s\n", quoteIfString(child(entry, 0)))
 		case "tables":
 			// A nested block's children are the tables themselves.
-			out.WriteString("  tables:\n")
+			out.write(entry, entry.Path, "  tables:\n")
 			for _, table := range entry.Children {
 				if isReservedTableName(table.Name) {
 					return entryError(file, table, fmt.Sprintf("table name %q is reserved", table.Name))
 				}
-				fmt.Fprintf(out, "    %s:\n", table.Name)
+				out.printf(table, table.Path, "    %s:\n", table.Name)
 				for _, group := range table.Children {
 					if group.Name == "columns" {
-						out.WriteString("      columns:\n")
+						out.write(group, group.Path, "      columns:\n")
 						for _, column := range group.Children {
-							fmt.Fprintf(out, "        %s: %s\n", column.Name, columnYAML(child(column, 0)))
+							out.printf(column, column.Path, "        %s: %s\n", column.Name, columnYAML(child(column, 0)))
 						}
 						continue
 					}
@@ -392,10 +408,10 @@ func renderSchema(file *File, out *strings.Builder, block *Node) error {
 					// structure the compiler reads; a single flow mapping
 					// would drop it.
 					if value := child(group, 0); value != nil && value.Kind == NodeTypeList {
-						fmt.Fprintf(out, "      %s: %s\n", group.Name, listOf(value))
+						out.printf(group, group.Path, "      %s: %s\n", group.Name, listOf(value))
 						continue
 					}
-					blockYAML(out, 3, group)
+					blockYAML(out, 3, group, table.Path)
 				}
 			}
 		default:
@@ -409,8 +425,9 @@ func renderSchema(file *File, out *strings.Builder, block *Node) error {
 // single value is written inline; a field whose children are themselves
 // entries is another level, so a check predicate or an index definition keeps
 // its shape.
-func blockYAML(out *strings.Builder, level int, entry *Node) {
-	fmt.Fprintf(out, "%s%s:\n", indent(level), entry.Name)
+func blockYAML(out *yamlOut, level int, entry *Node, path string) {
+	path = declaredPath(entry, path)
+	out.printf(entry, path, "%s%s:\n", indent(level), entry.Name)
 	for _, field := range entry.Children {
 		value := child(field, 0)
 		if value == nil {
@@ -418,9 +435,9 @@ func blockYAML(out *strings.Builder, level int, entry *Node) {
 		}
 		switch value.Kind {
 		case NodeTypeRef, NodeTypeList, NodeTypeRecord, NodeTypeNullable:
-			fmt.Fprintf(out, "%s%s: %s\n", indent(level+1), field.Name, inlineOf(field))
+			out.printf(field, declaredPath(field, path), "%s%s: %s\n", indent(level+1), field.Name, inlineOf(field))
 		default:
-			blockYAML(out, level+1, field)
+			blockYAML(out, level+1, field, path)
 		}
 	}
 }
@@ -471,17 +488,20 @@ func declaredTypes(file *File) map[string]*Node {
 	return types
 }
 
-func renderServices(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
-	out.WriteString("services:\n")
+func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Node) error {
+	out.write(block, "services", "services:\n")
 	for _, service := range block.Children {
-		fmt.Fprintf(out, "  %s:\n    operations:\n", service.Name)
+		servicePath := declaredPath(service, "services")
+		out.printf(service, servicePath, "  %s:\n", service.Name)
+		out.write(service, servicePath+".operations", "    operations:\n")
 		for _, operation := range service.Children {
-			fmt.Fprintf(out, "      %s:\n", operation.Name)
+			operationPath := servicePath + ".operations." + operation.Name
+			out.printf(operation, operationPath, "      %s:\n", operation.Name)
 			if operation.Internal {
-				out.WriteString("        internal: true\n")
+				out.write(operation, operationPath+".internal", "        internal: true\n")
 			}
 			if operation.Public {
-				out.WriteString("        public: true\n")
+				out.write(operation, operationPath+".public", "        public: true\n")
 			}
 			// Every parameter belongs to one input mapping. Opening it per
 			// parameter would repeat the key, which YAML rejects.
@@ -490,17 +510,17 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 				switch part.Kind {
 				case NodeParam:
 					if !inputOpen {
-						out.WriteString("        input:\n")
+						out.write(operation, operationPath+".input", "        input:\n")
 						inputOpen = true
 					}
 					value, err := fieldYAML(file, part, types)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(out, "          %s: %s\n", part.Name, value)
+					out.printf(part, operationPath+".input."+part.Name, "          %s: %s\n", part.Name, value)
 				case NodeOperationOneOf:
 					// A group belongs to the operation, beside its input.
-					out.WriteString("        one_of:\n")
+					out.write(operation, operationPath+".one_of", "        one_of:\n")
 					for _, group := range part.Children {
 						var members []string
 						for _, token := range group.Tokens {
@@ -508,7 +528,7 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 							// stays a name.
 							members = append(members, fmt.Sprintf("%q", token.Text))
 						}
-						fmt.Fprintf(out, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
+						out.printf(group, part.Path+"."+group.Name, "          %q: [%s]\n", group.Name, strings.Join(members, ", "))
 					}
 				case NodeOperationPrice:
 					return &Error{Diagnostics: []Diagnostic{operationPriceUnavailable(part, file.Path)},
@@ -517,13 +537,13 @@ func renderServices(file *File, out *strings.Builder, block *Node, types map[str
 					if len(part.Children) == 0 {
 						continue
 					}
-					out.WriteString("        output:\n")
+					out.write(part, operationPath+".output", "        output:\n")
 					for _, field := range part.Children {
 						value, err := fieldYAML(file, field, types)
 						if err != nil {
 							return err
 						}
-						fmt.Fprintf(out, "          %s: %s\n", field.Name, value)
+						out.printf(field, operationPath+".output."+field.Name, "          %s: %s\n", field.Name, value)
 					}
 				}
 			}
@@ -693,23 +713,24 @@ func recordYAML(file *File, record *Node, types map[string]*Node, kind, key stri
 	return fmt.Sprintf("{type: %s, %s: {%s}}", kind, key, strings.Join(parts, ", ")), nil
 }
 
-func renderClients(file *File, out *strings.Builder, block *Node) error {
-	out.WriteString("clients:\n")
+func renderClients(file *File, out *yamlOut, block *Node) error {
+	out.write(block, "clients", "clients:\n")
 	for _, entry := range block.Children {
-		fmt.Fprintf(out, "  %s:\n", entry.Name)
+		clientPath := declaredPath(entry, "clients")
+		out.printf(entry, clientPath, "  %s:\n", entry.Name)
 		for _, field := range child(entry, 0).Children {
 			if field.Name == "template" || field.Name == "api" {
-				fmt.Fprintf(out, "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
+				out.printf(field, declaredPath(field, clientPath), "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
 				continue
 			}
-			fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(child(field, 0)))
+			out.printf(field, declaredPath(field, clientPath), "    %s: %s\n", field.Name, inlineOf(child(field, 0)))
 		}
 	}
 	return nil
 }
 
-func renderAuth(file *File, out *strings.Builder, block *Node) error {
-	out.WriteString("auth:\n")
+func renderAuth(file *File, out *yamlOut, block *Node) error {
+	out.write(block, "auth", "auth:\n")
 	seen := map[string]bool{}
 	for _, entry := range block.Children {
 		// The auth keys the compiler knows. Anything else is refused here with a
@@ -746,26 +767,26 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 			}
 		}
 		if entry.Name == "methods" && value != nil && value.Kind == NodeTypeList {
-			fmt.Fprintf(out, "  %s: %s\n", entry.Name, quotedEnumList(value))
+			out.printf(entry, "auth."+entry.Name, "  %s: %s\n", entry.Name, quotedEnumList(value))
 			continue
 		}
 		if (entry.Name == "account_linking" || entry.Name == "signup") && value != nil {
-			fmt.Fprintf(out, "  %s: %s\n", entry.Name, yamlEnumValue(value))
+			out.printf(entry, "auth."+entry.Name, "  %s: %s\n", entry.Name, yamlEnumValue(value))
 			continue
 		}
 		if entry.Name == "email" && value != nil && value.Kind == NodeTypeRecord && len(value.Children) != 0 {
-			fmt.Fprintf(out, "  %s:\n", entry.Name)
+			out.printf(entry, "auth."+entry.Name, "  %s:\n", entry.Name)
 			for _, field := range value.Children {
 				if field.Name == "verification" || field.Name == "transport" {
-					fmt.Fprintf(out, "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
+					out.printf(field, "auth.email."+field.Name, "    %s: %s\n", field.Name, yamlEnumValue(child(field, 0)))
 					continue
 				}
-				fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(field))
+				out.printf(field, "auth.email."+field.Name, "    %s: %s\n", field.Name, inlineOf(field))
 			}
 			continue
 		}
 		if entry.Name == "rate_limits" && value != nil && value.Kind == NodeTypeRecord && len(value.Children) != 0 {
-			fmt.Fprintf(out, "  %s:\n", entry.Name)
+			out.printf(entry, "auth."+entry.Name, "  %s:\n", entry.Name)
 			for _, field := range value.Children {
 				if field.Name == "signup" {
 					if sv := child(field, 0); sv != nil && sv.Kind == NodeTypeRecord {
@@ -777,29 +798,29 @@ func renderAuth(file *File, out *strings.Builder, block *Node) error {
 							}
 							parts = append(parts, fmt.Sprintf("%s: %s", inner.Name, inlineOf(inner)))
 						}
-						fmt.Fprintf(out, "    signup: {%s}\n", strings.Join(parts, ", "))
+						out.printf(field, "auth.rate_limits.signup", "    signup: {%s}\n", strings.Join(parts, ", "))
 						continue
 					}
-					fmt.Fprintf(out, "    signup: %s\n", yamlEnumValue(child(field, 0)))
+					out.printf(field, "auth.rate_limits.signup", "    signup: %s\n", yamlEnumValue(child(field, 0)))
 					continue
 				}
-				fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(field))
+				out.printf(field, "auth.rate_limits."+field.Name, "    %s: %s\n", field.Name, inlineOf(field))
 			}
 			continue
 		}
 		if value != nil && value.Kind == NodeTypeList {
-			fmt.Fprintf(out, "  %s: %s\n", entry.Name, listOf(value))
+			out.printf(entry, "auth."+entry.Name, "  %s: %s\n", entry.Name, listOf(value))
 			continue
 		}
 		if value != nil && value.Kind == NodeTypeRecord && len(value.Children) != 0 {
-			fmt.Fprintf(out, "  %s:\n", entry.Name)
+			out.printf(entry, "auth."+entry.Name, "  %s:\n", entry.Name)
 			for _, field := range value.Children {
-				fmt.Fprintf(out, "    %s: %s\n", field.Name, inlineOf(field))
+				out.printf(field, "auth."+entry.Name+"."+field.Name, "    %s: %s\n", field.Name, inlineOf(field))
 			}
 			continue
 		}
 		if scalar, ok := scalarOf(value); ok {
-			fmt.Fprintf(out, "  %s: %s\n", entry.Name, scalar)
+			out.printf(entry, "auth."+entry.Name, "  %s: %s\n", entry.Name, scalar)
 			continue
 		}
 		return unknownEntry(file, entry)
@@ -828,42 +849,42 @@ func resolveRecordType(node *Node, types map[string]*Node) *Node {
 	return node
 }
 
-func renderStreams(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
+func renderStreams(file *File, out *yamlOut, block *Node, types map[string]*Node) error {
 	if diags := checkStreams(file, types, true); len(diags) != 0 {
 		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
 	if len(block.Children) == 0 {
-		out.WriteString("streams: {}\n")
+		out.write(block, "streams", "streams: {}\n")
 		return nil
 	}
-	out.WriteString("streams:\n")
+	out.write(block, "streams", "streams:\n")
 	for _, stream := range block.Children {
-		fmt.Fprintf(out, "  %q:\n", stream.Name)
+		out.printf(stream, stream.Path, "  %q:\n", stream.Name)
 		for _, entry := range stream.Children {
 			switch entry.Name {
 			case "table":
 				value := child(entry, 0)
-				fmt.Fprintf(out, "    table: %q\n", value.Tokens[0].Text)
+				out.printf(entry, entry.Path, "    table: %q\n", value.Tokens[0].Text)
 			case "partition_by":
 				list := child(entry, 0)
 				items := make([]string, 0, len(list.Children))
 				for _, item := range list.Children {
 					items = append(items, fmt.Sprintf("%q", item.Tokens[0].Text))
 				}
-				fmt.Fprintf(out, "    partition_by: [%s]\n", strings.Join(items, ", "))
+				out.printf(entry, entry.Path, "    partition_by: [%s]\n", strings.Join(items, ", "))
 			case "retention_days":
 				value := child(entry, 0)
 				days, _ := strconv.Atoi(value.Tokens[0].Text)
-				fmt.Fprintf(out, "    retention_days: %d\n", days)
+				out.printf(entry, entry.Path, "    retention_days: %d\n", days)
 			case "fields":
 				record := resolveRecordType(fullType(entry), types)
-				out.WriteString("    fields:\n")
+				out.write(entry, entry.Path, "    fields:\n")
 				for _, field := range record.Children {
 					value, err := fieldYAML(file, field, types)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
+					out.printf(field, field.Path, "      %s: %s\n", field.Name, value)
 				}
 			}
 		}
@@ -871,7 +892,7 @@ func renderStreams(file *File, out *strings.Builder, block *Node, types map[stri
 	return nil
 }
 
-func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[string]*Node) error {
+func renderAnalytics(file *File, out *yamlOut, block *Node, types map[string]*Node) error {
 	if diags := checkAnalytics(file, types, true); len(diags) != 0 {
 		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
@@ -886,34 +907,34 @@ func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[st
 	}
 	if collectionSection != nil {
 		if len(collectionSection.Children) == 0 {
-			out.WriteString("collection: {}\n")
+			out.write(collectionSection, collectionSection.Path, "collection: {}\n")
 		} else {
-			out.WriteString("collection:\n")
+			out.write(collectionSection, collectionSection.Path, "collection:\n")
 			for _, entry := range collectionSection.Children {
 				switch entry.Name {
 				case "events":
 					v, _ := boolValue(child(entry, 0))
-					fmt.Fprintf(out, "  events: %t\n", v)
+					out.printf(entry, entry.Path, "  events: %t\n", v)
 				case "consent":
 					v, _ := enumValue(child(entry, 0))
-					fmt.Fprintf(out, "  consent: %q\n", v)
+					out.printf(entry, entry.Path, "  consent: %q\n", v)
 				}
 			}
 		}
 	}
 	if eventsSection == nil {
 		if collectionSection == nil {
-			out.WriteString("events: {}\n")
+			out.write(block, "events", "events: {}\n")
 		}
 		return nil
 	}
 	if len(eventsSection.Children) == 0 {
-		out.WriteString("events: {}\n")
+		out.write(eventsSection, eventsSection.Path, "events: {}\n")
 		return nil
 	}
-	out.WriteString("events:\n")
+	out.write(eventsSection, eventsSection.Path, "events:\n")
 	for _, event := range eventsSection.Children {
-		fmt.Fprintf(out, "  %q:\n", event.Name)
+		out.printf(event, event.Path, "  %q:\n", event.Name)
 		for _, entry := range event.Children {
 			switch entry.Name {
 			case "from":
@@ -922,16 +943,16 @@ func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[st
 				for _, item := range items {
 					quoted = append(quoted, fmt.Sprintf("%q", item))
 				}
-				fmt.Fprintf(out, "    from: [%s]\n", strings.Join(quoted, ", "))
+				out.printf(entry, entry.Path, "    from: [%s]\n", strings.Join(quoted, ", "))
 			case "fields":
 				record := resolveRecordType(fullType(entry), types)
-				out.WriteString("    fields:\n")
+				out.write(entry, entry.Path, "    fields:\n")
 				for _, field := range record.Children {
 					value, err := fieldYAML(file, field, types)
 					if err != nil {
 						return err
 					}
-					fmt.Fprintf(out, "      %s: %s\n", field.Name, value)
+					out.printf(field, field.Path, "      %s: %s\n", field.Name, value)
 				}
 			}
 		}
@@ -939,27 +960,27 @@ func renderAnalytics(file *File, out *strings.Builder, block *Node, types map[st
 	return nil
 }
 
-func renderSurveys(file *File, out *strings.Builder, block *Node) error {
+func renderSurveys(file *File, out *yamlOut, block *Node) error {
 	if diags := checkSurveys(file); len(diags) != 0 {
 		return &Error{Diagnostics: diags, Sources: map[string]string{file.Path: file.Source}}
 	}
 	if len(block.Children) == 0 {
-		out.WriteString("surveys: {}\n")
+		out.write(block, "surveys", "surveys: {}\n")
 		return nil
 	}
-	out.WriteString("surveys:\n")
+	out.write(block, "surveys", "surveys:\n")
 	for _, survey := range block.Children {
-		fmt.Fprintf(out, "  %q:\n", survey.Name)
+		out.printf(survey, survey.Path, "  %q:\n", survey.Name)
 		for _, entry := range survey.Children {
 			if entry.Name != "questions" {
-				fmt.Fprintf(out, "    %s: %s\n", entry.Name, surveyYAML(child(entry, 0)))
+				out.printf(entry, entry.Path, "    %s: %s\n", entry.Name, surveyYAML(child(entry, 0)))
 				continue
 			}
-			out.WriteString("    questions:\n")
+			out.write(entry, entry.Path, "    questions:\n")
 			for _, question := range entry.Children {
-				fmt.Fprintf(out, "      %q:\n", question.Name)
+				out.printf(question, question.Path, "      %q:\n", question.Name)
 				for _, setting := range question.Children {
-					fmt.Fprintf(out, "        %s: %s\n", setting.Name, surveyYAML(child(setting, 0)))
+					out.printf(setting, setting.Path, "        %s: %s\n", setting.Name, surveyYAML(child(setting, 0)))
 				}
 			}
 		}
@@ -1022,7 +1043,7 @@ var jobNumberKeys = map[string][2]int{
 // this file says can be checked here. Whether the operation exists and is
 // server-only, the cron grammar, and the time zone database are known when the
 // whole project is compiled, so the compiler checks those from the YAML.
-func renderJobs(file *File, out *strings.Builder, block *Node) error {
+func renderJobs(file *File, out *yamlOut, block *Node) error {
 	jobs := 0
 	names := map[string]bool{}
 	for _, job := range block.Children {
@@ -1037,22 +1058,22 @@ func renderJobs(file *File, out *strings.Builder, block *Node) error {
 		}
 		names[job.Name] = true
 		if jobs == 0 {
-			out.WriteString("jobs:\n")
+			out.write(block, "jobs", "jobs:\n")
 		}
 		jobs++
-		fmt.Fprintf(out, "  %q:\n", job.Name)
+		out.printf(job, job.Path, "  %q:\n", job.Name)
 		if err := renderJob(file, out, job); err != nil {
 			return err
 		}
 	}
 	if jobs == 0 {
-		out.WriteString("jobs: {}\n")
+		out.write(block, "jobs", "jobs: {}\n")
 	}
 	return nil
 }
 
 // renderJob writes one job's keys and refuses a value that breaks its rule.
-func renderJob(file *File, out *strings.Builder, job *Node) error {
+func renderJob(file *File, out *yamlOut, job *Node) error {
 	keys := map[string]bool{}
 	for _, entry := range job.Children {
 		if keys[entry.Name] {
@@ -1069,7 +1090,7 @@ func renderJob(file *File, out *strings.Builder, job *Node) error {
 			if entry.Name == "operation" && !qualifiedOperation(text) {
 				return entryError(file, entry, `operation must name an operation as "service.operation"`)
 			}
-			fmt.Fprintf(out, "    %s: %q\n", entry.Name, text)
+			out.printf(entry, entry.Path, "    %s: %q\n", entry.Name, text)
 		case "input":
 			if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
 				return entryError(file, entry, "input must be a mapping")
@@ -1091,7 +1112,7 @@ func renderJob(file *File, out *strings.Builder, job *Node) error {
 			if err != nil || len(encoded) > 4<<20 {
 				return entryError(file, entry, "input must be no larger than 4 MiB")
 			}
-			fmt.Fprintf(out, "    input: %s\n", input.String())
+			out.printf(entry, entry.Path, "    input: %s\n", input.String())
 		case "schedule":
 			if value == nil || value.Kind != NodeTypeRecord || value.Name != "" {
 				return entryError(file, entry, "schedule must be a record with one cron or preset")
@@ -1108,7 +1129,7 @@ func renderJob(file *File, out *strings.Builder, job *Node) error {
 			if !ok || amount < bounds[0] || amount > bounds[1] {
 				return entryError(file, entry, fmt.Sprintf("%s must be a whole number between %d and %d", entry.Name, bounds[0], bounds[1]))
 			}
-			fmt.Fprintf(out, "    %s: %d\n", entry.Name, amount)
+			out.printf(entry, entry.Path, "    %s: %d\n", entry.Name, amount)
 		}
 	}
 	for _, name := range []string{"operation", "schedule"} {
@@ -1123,7 +1144,7 @@ func renderJob(file *File, out *strings.Builder, job *Node) error {
 // preset. A cron expression keeps five fields, so no two runs start less than a
 // minute apart, and it holds neither a CRON_TZ= prefix nor an @ descriptor:
 // time_zone names the zone and a preset names the descriptor.
-func renderSchedule(file *File, out *strings.Builder, entry *Node, record *Node) error {
+func renderSchedule(file *File, out *yamlOut, entry *Node, record *Node) error {
 	var cron, preset *Node
 	for _, field := range record.Children {
 		if field.Name != "cron" && field.Name != "preset" {
@@ -1150,7 +1171,7 @@ func renderSchedule(file *File, out *strings.Builder, entry *Node, record *Node)
 			return &Error{Diagnostics: []Diagnostic{*diag}, Sources: map[string]string{file.Path: file.Source}}
 		}
 		name, _ := enumValue(child(preset, 0))
-		fmt.Fprintf(out, "    schedule: {preset: %q}\n", name)
+		out.printf(preset, entry.Path+".preset", "    schedule: {preset: %q}\n", name)
 		return nil
 	}
 	expression, ok := stringText(child(cron, 0))
@@ -1160,7 +1181,7 @@ func renderSchedule(file *File, out *strings.Builder, entry *Node, record *Node)
 	if len(strings.Fields(expression)) != 5 || strings.ContainsAny(expression, "=@") {
 		return entryError(file, cron, "cron must contain five fields with a one-minute minimum interval")
 	}
-	fmt.Fprintf(out, "    schedule: {cron: %q}\n", strings.Join(strings.Fields(expression), " "))
+	out.printf(cron, entry.Path+".cron", "    schedule: {cron: %q}\n", strings.Join(strings.Fields(expression), " "))
 	return nil
 }
 
