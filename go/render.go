@@ -114,11 +114,11 @@ func renderProject(file *File, out *yamlOut, block *Node) error {
 				project.printf(entry, "project.name", "  name: %s\n", value)
 			}
 		case "server":
-			server.printf(entry, "generation.server.language", "    language: %s\n", yamlEnumValue(child(entry, 0)))
+			server.printf(entry, "project.server", "    language: %s\n", yamlEnumValue(child(entry, 0)))
 		case "secrets":
-			server.printf(entry, "generation.server.secrets", "    secrets: %s\n", listOf(child(entry, 0)))
+			server.printf(entry, "project.secrets", "    secrets: %s\n", listOf(child(entry, 0)))
 		case "clients":
-			clients.printf(entry, "generation.clients", "  clients: %s\n", quotedEnumList(child(entry, 0)))
+			clients.printf(entry, "project.clients", "  clients: %s\n", quotedEnumList(child(entry, 0)))
 		case "storage":
 			storage.write(entry, "project.storage", "storage:\n")
 			for _, pair := range child(entry, 0).Children {
@@ -251,9 +251,9 @@ func renderProject(file *File, out *yamlOut, block *Node) error {
 	out.add(&kv)
 	out.add(&ai)
 	if server.Len() != 0 || clients.Len() != 0 {
-		out.write(block, "generation", "generation:\n")
+		out.write(block, "project", "generation:\n")
 		if server.Len() != 0 {
-			out.write(block, "generation.server", "  server:\n")
+			out.write(block, "project", "  server:\n")
 			out.add(&server)
 		}
 		out.add(&clients)

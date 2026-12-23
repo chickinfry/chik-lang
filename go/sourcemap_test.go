@@ -274,15 +274,16 @@ func TestToYAMLWithSourceMapProjectAuthAnalyticsAndMultiFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reordered project sections and synthesized generation/server headers.
+	// Reordered project sections use the diagnostic vocabulary (project.*), and
+	// synthesized generation/server headers map to the project block.
 	line, col := yamlKeyPosition(t, projectYAML, "generation")
-	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "generation", projectSource, "project")
+	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "project", projectSource, "project")
 	line, col = yamlKeyPosition(t, projectYAML, "generation", "server")
-	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "generation.server", projectSource, "project")
+	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "project", projectSource, "project")
 	line, col = yamlKeyPosition(t, projectYAML, "generation", "server", "language")
-	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "generation.server.language", projectSource, "server")
+	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "project.server", projectSource, "server")
 	line, col = yamlKeyPosition(t, projectYAML, "generation", "clients")
-	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "generation.clients", projectSource, "clients")
+	assertSourceAt(t, projectSources, line, col, "chik/project.chik", "project.clients", projectSource, "clients")
 
 	// Auth enum entries previously bypassed yamlOut.
 	line, col = yamlKeyPosition(t, authYAML, "auth", "account_linking")
@@ -371,6 +372,229 @@ func TestSourceMapEdgeCasesAndExamplesMatchToYAML(t *testing.T) {
 			if _, ok := sources.At(1, 1); !ok {
 				t.Fatalf("%s did not resolve line 1 col 1", path)
 			}
+			var doc yaml.Node
+			if err := yaml.Unmarshal(got, &doc); err != nil {
+				t.Fatalf("%s unmarshal YAML: %v", path, err)
+			}
+			var walk func(n *yaml.Node)
+			walk = func(n *yaml.Node) {
+				if n == nil {
+					return
+				}
+				if n.Line > 0 && n.Column > 0 {
+					if _, ok := sources.At(n.Line, n.Column); !ok {
+						t.Fatalf("%s yaml.v3 node (%d:%d %q) did not resolve", path, n.Line, n.Column, n.Value)
+					}
+				}
+				for _, child := range n.Content {
+					walk(child)
+				}
+			}
+			walk(&doc)
 		}
+	}
+}
+
+func TestSourceMapOutOfBoundsAndEmptyRange(t *testing.T) {
+	source := "project {\n  name: \"demo\"\n  server: typescript\n  secrets: [\"API_KEY\"]\n  clients: [typescript]\n}\n"
+	file := Parse("chik/project.chik", source)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	rendered, sources, err := ToYAMLWithSourceMap(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(rendered), "\n"), "\n")
+	for _, pos := range [][2]int{
+		{0, 1},
+		{1, 0},
+		{0, 0},
+		{-1, 1},
+		{1, -5},
+		{len(lines) + 1, 1},
+		{1000000, 1},
+		{1, len([]rune(lines[0])) + 2},
+		{2, 999},
+	} {
+		if got, ok := sources.At(pos[0], pos[1]); ok {
+			t.Errorf("At(%d, %d) returned ok=true (%+v), want false", pos[0], pos[1], got)
+		}
+	}
+	// Column immediately after the line's last character is accepted.
+	endCol := len([]rune(lines[0])) + 1
+	if _, ok := sources.At(1, endCol); !ok {
+		t.Errorf("At(1, %d) at end of line returned ok=false, want true", endCol)
+	}
+
+	// Empty source ranges in malformed files return ok=false instead of 0:0.
+	badAPI := Parse("chik/api.chik", "services { a \n")
+	apiYAML, apiSources, err := ToYAMLWithSourceMap(badAPI)
+	if err != nil {
+		t.Fatalf("unexpected render error: %v", err)
+	}
+	line, col := yamlKeyPosition(t, apiYAML, "services", "a")
+	if got, ok := apiSources.At(line, col); ok {
+		t.Errorf("empty-range service At(%d, %d) = %+v, want ok=false", line, col, got)
+	}
+	line, col = yamlKeyPosition(t, apiYAML, "services", "a", "operations")
+	if got, ok := apiSources.At(line, col); ok {
+		t.Errorf("empty-range operations At(%d, %d) = %+v, want ok=false", line, col, got)
+	}
+}
+
+func TestSourceMapPathsMatchDiagnostics(t *testing.T) {
+	cases := []struct {
+		file        string
+		diagSource  string
+		validSource string
+		keyPath     []string
+		wantCode    string
+	}{
+		{
+			file:       "chik/project.chik",
+			diagSource: "project {\n  server: invalid_lang\n}\n",
+			keyPath:    []string{"generation", "server", "language"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/project.chik",
+			diagSource: "project {\n  clients: [invalid_client]\n}\n",
+			keyPath:    []string{"generation", "clients"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/project.chik",
+			diagSource: "project {\n  storage: { assets: invalid_store }\n}\n",
+			keyPath:    []string{"storage", "assets"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:        "chik/project.chik",
+			diagSource:  "project {\n  kv: { cache: invalid_kv }\n}\n",
+			validSource: "project {\n  kv: { cache: results }\n}\n",
+			keyPath:     []string{"kv", "cache"},
+			wantCode:    CodeInvalidModifier,
+		},
+		{
+			file:       "chik/project.chik",
+			diagSource: "project {\n  vault: invalid_vault\n}\n",
+			keyPath:    []string{"vault"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/project.chik",
+			diagSource: "project {\n  realtime: invalid_rt\n}\n",
+			keyPath:    []string{"realtime"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/project.chik",
+			diagSource: "project {\n  capabilities: { cp: \"unknown/cap\" }\n}\n",
+			keyPath:    []string{"capabilities", "cp"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/auth.chik",
+			diagSource: "auth {\n  methods: [invalid_method]\n}\n",
+			keyPath:    []string{"auth", "methods"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/auth.chik",
+			diagSource: "auth {\n  account_linking: invalid_link\n}\n",
+			keyPath:    []string{"auth", "account_linking"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/auth.chik",
+			diagSource: "auth {\n  signup: invalid_signup\n}\n",
+			keyPath:    []string{"auth", "signup"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/auth.chik",
+			diagSource: "auth {\n  email: { verification: invalid_v }\n}\n",
+			keyPath:    []string{"auth", "email", "verification"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/auth.chik",
+			diagSource: "auth {\n  rate_limits: { signup: { signal: invalid_sig } }\n}\n",
+			keyPath:    []string{"auth", "rate_limits", "signup"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/clients.chik",
+			diagSource: "clients {\n  web: { template: invalid_tpl }\n}\n",
+			keyPath:    []string{"clients", "web", "template"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:       "chik/schema.chik",
+			diagSource: "databases {\n  main {\n    profile: invalid_db\n  }\n}\n",
+			keyPath:    []string{"database", "profile"},
+			wantCode:   CodeInvalidModifier,
+		},
+		{
+			file:        "chik/jobs.chik",
+			diagSource:  "jobs {\n  nightly {\n    operation: \"blog.run\"\n    schedule: { preset: invalid_preset }\n  }\n}\n",
+			validSource: "jobs {\n  nightly {\n    operation: \"blog.run\"\n    schedule: { preset: daily }\n  }\n}\n",
+			keyPath:     []string{"jobs", "nightly", "schedule"},
+			wantCode:    CodeInvalidModifier,
+		},
+		{
+			file:        "chik/analytics.chik",
+			diagSource:  "analytics {\n  collection {\n    consent: invalid_consent\n  }\n}\n",
+			validSource: "analytics {\n  collection {\n    consent: required\n  }\n}\n",
+			keyPath:     []string{"collection", "consent"},
+			wantCode:    CodeInvalidModifier,
+		},
+		{
+			file:        "chik/surveys.chik",
+			diagSource:  "surveys {\n  feedback {\n    locales: [\"en\"]\n    questions {\n      q1 {\n        type: invalid_q\n        question: { en: \"Why?\" }\n      }\n    }\n  }\n}\n",
+			validSource: "surveys {\n  feedback {\n    locales: [\"en\"]\n    questions {\n      q1 {\n        type: text\n        question: { en: \"Why?\" }\n      }\n    }\n  }\n}\n",
+			keyPath:     []string{"surveys", "feedback", "questions", "q1", "type"},
+			wantCode:    CodeInvalidModifier,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.file+"/"+strings.Join(tc.keyPath, "."), func(t *testing.T) {
+			diagFile := Parse(tc.file, tc.diagSource)
+			var diagPath string
+			for _, d := range diagFile.Diagnostics {
+				if d.Code == tc.wantCode && d.Path != "" {
+					diagPath = d.Path
+					break
+				}
+			}
+			if diagPath == "" {
+				t.Fatalf("expected diagnostic %s with Path, got %+v", tc.wantCode, diagFile.Diagnostics)
+			}
+			renderFile := diagFile
+			if tc.validSource != "" {
+				renderFile = Parse(tc.file, tc.validSource)
+			}
+			rendered, sources, err := ToYAMLWithSourceMap(renderFile)
+			if err != nil {
+				t.Fatalf("ToYAMLWithSourceMap: %v", err)
+			}
+			line, col := yamlKeyPosition(t, rendered, tc.keyPath...)
+			got, ok := sources.At(line, col)
+			if !ok {
+				t.Fatalf("At(%d, %d) returned ok=false (want %q)", line, col, diagPath)
+			}
+			// auth.rate_limits.signup renders as a single flow mapping line, so
+			// the source map points at the signup entry rather than the nested signal field.
+			if tc.file == "chik/auth.chik" && strings.Join(tc.keyPath, ".") == "auth.rate_limits.signup" {
+				if got.Path != "auth.rate_limits.signup" {
+					t.Fatalf("SourceMap path = %q, want %q (diag=%q)", got.Path, "auth.rate_limits.signup", diagPath)
+				}
+				return
+			}
+			if got.Path != diagPath {
+				t.Fatalf("SourceMap path = %q, diagnostic Path = %q", got.Path, diagPath)
+			}
+		})
 	}
 }
