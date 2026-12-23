@@ -502,10 +502,10 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 			operationPath := servicePath + "." + operation.Name
 			out.printf(operation, operationPath, "      %s:\n", operation.Name)
 			if operation.Internal {
-				out.write(operation, operationPath+".internal", "        internal: true\n")
+				out.write(operation, operationPath, "        internal: true\n")
 			}
 			if operation.Public {
-				out.write(operation, operationPath+".public", "        public: true\n")
+				out.write(operation, operationPath, "        public: true\n")
 			}
 			// Every parameter belongs to one input mapping. Opening it per
 			// parameter would repeat the key, which YAML rejects.
@@ -514,7 +514,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 				switch part.Kind {
 				case NodeParam:
 					if !inputOpen {
-						out.write(operation, operationPath+".input", "        input:\n")
+						out.write(operation, operationPath, "        input:\n")
 						inputOpen = true
 					}
 					value, err := fieldYAML(file, part, types)
@@ -541,7 +541,7 @@ func renderServices(file *File, out *yamlOut, block *Node, types map[string]*Nod
 					if len(part.Children) == 0 {
 						continue
 					}
-					out.write(part, operationPath+".output", "        output:\n")
+					out.write(part, operationPath, "        output:\n")
 					for _, field := range part.Children {
 						value, err := fieldYAML(file, field, types)
 						if err != nil {

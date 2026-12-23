@@ -174,7 +174,7 @@ func TestToYAMLWithSourceMapAPI(t *testing.T) {
 	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post", source, "create_post")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "public")
-	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post.public", source, "create_post")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post", source, "create_post")
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "input", "title")
 	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post.title", source, "title")
@@ -194,6 +194,41 @@ func TestToYAMLWithSourceMapAPI(t *testing.T) {
 
 	line, col = yamlKeyPosition(t, rendered, "services", "blog", "operations", "create_post", "output", "post_id")
 	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.blog.create_post.post_id", source, "post_id")
+}
+
+func TestToYAMLWithSourceMapOperationHeadersAndInputParam(t *testing.T) {
+	source := `services {
+  posts {
+    operations {
+      public get(input: string) -> { output: string }
+      internal sync() -> {}
+    }
+  }
+}
+`
+	file := Parse("chik/api.chik", source)
+	if len(file.Diagnostics) != 0 {
+		t.Fatalf("diagnostics: %+v", file.Diagnostics)
+	}
+	rendered, sources, err := ToYAMLWithSourceMap(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Synthesized headers map to the operation path, distinct from params/fields with the same names.
+	for _, header := range []string{"public", "input"} {
+		line, col := yamlKeyPosition(t, rendered, "services", "posts", "operations", "get", header)
+		assertSourceAt(t, sources, line, col, "chik/api.chik", "services.posts.get", source, "get")
+	}
+	line, col := yamlKeyPosition(t, rendered, "services", "posts", "operations", "get", "output")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.posts.get", source, "{ output: string }")
+	line, col = yamlKeyPosition(t, rendered, "services", "posts", "operations", "get", "input", "input")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.posts.get.input", source, "input")
+	line, col = yamlKeyPosition(t, rendered, "services", "posts", "operations", "get", "output", "output")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.posts.get.output", source, "output")
+
+	line, col = yamlKeyPosition(t, rendered, "services", "posts", "operations", "sync", "internal")
+	assertSourceAt(t, sources, line, col, "chik/api.chik", "services.posts.sync", source, "sync")
 }
 
 func TestToYAMLWithSourceMapJobs(t *testing.T) {
