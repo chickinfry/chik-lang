@@ -8,8 +8,12 @@ import "fmt"
 // limit is set by an ordinary large project rather than by the examples in
 // this repository, which expand to a few kilobytes at most: a thousand
 // operations that each take and return a type of a hundred fields reach
-// about 4 MiB without any type reused inside another.
+// about 5 MiB without any type reused inside another.
 const maxExpandedTypeChars int64 = 16 << 20
+
+// minFieldChars is the least a record field adds to the expansion. A walk that
+// cannot know a size in advance counts its fields at this rate.
+const minFieldChars = int64(len("a: {type: string}, "))
 
 // expansionCharsCeil keeps the size arithmetic from overflowing: a computed
 // size never exceeds this, which is far past the file limit.
@@ -38,18 +42,28 @@ type typeSize struct {
 var cyclicSize = &typeSize{cyclic: true}
 
 // resolvedAlias is a declared type followed to the end of its chain of
-// references and nullable markers. node is the terminal: a record, a list,
-// or a reference that declares nothing (builtin, keyword, or unknown).
+// references and nullable markers. node is the terminal: a record, a list, or
+// a reference that is not followed further. last is the declaration that holds
+// node, and nullables counts the markers on the way.
 type resolvedAlias struct {
-	node     *Node
-	nullable bool
-	cyclic   bool
+	node      *Node
+	last      string
+	nullables int
+	cyclic    bool
 }
 
-// elemResult remembers resolveNamedRecordType's answer for one element node.
-type elemResult struct {
+// aliasKey names one remembered chain. The stream and analytics checks stop at
+// a built-in name even where a declaration reuses it; the converter follows
+// the declaration.
+type aliasKey struct {
+	name     string
+	checking bool
+}
+
+// walkKey names one remembered walk over an event's record.
+type walkKey struct {
 	record *Node
-	name   string
+	depth  int
 }
 
 // expansion remembers, for one file, what each declared type resolves to and
@@ -59,72 +73,147 @@ type elemResult struct {
 type expansion struct {
 	file     *File
 	types    map[string]*Node
-	resolved map[string]resolvedAlias
-	elems    map[*Node]elemResult
+	resolved map[aliasKey]resolvedAlias
 	sizes    map[*Node]*typeSize
 	named    map[string]*typeSize
+	entries  map[*Node]int64
+	walks    map[walkKey][]Diagnostic
 	pending  map[string]bool
 	working  map[*Node]bool
-	diags    map[diagKey][]Diagnostic
+	followed int // declarations resolve has walked
 	used     int64
 	limit    int64
+	refused  bool
 }
 
 func newExpansion(file *File) *expansion {
 	return &expansion{
 		file:     file,
 		types:    declaredTypes(file),
-		resolved: map[string]resolvedAlias{},
-		elems:    map[*Node]elemResult{},
+		resolved: map[aliasKey]resolvedAlias{},
 		sizes:    map[*Node]*typeSize{},
 		named:    map[string]*typeSize{},
+		entries:  map[*Node]int64{},
+		walks:    map[walkKey][]Diagnostic{},
 		pending:  map[string]bool{},
 		working:  map[*Node]bool{},
 		limit:    maxExpandedTypeChars,
 	}
 }
 
+// builtinName reports whether a reference names a type of the language.
+func builtinName(name string) bool {
+	return builtinTypes[name] || isKeywordType(name)
+}
+
 // resolve follows a declared type's chain of references and nullable markers
-// once, remembering the terminal node and whether any link was nullable. A
-// chain that comes back to a name it already used is cyclic.
-func (e *expansion) resolve(name string) resolvedAlias {
-	if r, ok := e.resolved[name]; ok {
+// and remembers the answer for every name on the chain, so each link is walked
+// once however many places use the chain. A chain that comes back to a name it
+// already passed is cyclic.
+func (e *expansion) resolve(name string, checking bool) resolvedAlias {
+	start := aliasKey{name, checking}
+	if r, ok := e.resolved[start]; ok {
 		return r
 	}
-	var r resolvedAlias
-	node := fullType(e.types[name])
-	seen := map[string]bool{name: true}
-	for node != nil {
-		switch node.Kind {
-		case NodeTypeNullable:
-			r.nullable = true
-			node = innerType(node)
-		case NodeTypeRef:
-			declared := e.types[node.Name]
-			if declared == nil {
-				r.node = node
-				goto done
-			}
-			if seen[node.Name] {
-				r.cyclic = true
-				goto done
-			}
-			seen[node.Name] = true
-			if rr, ok := e.resolved[node.Name]; ok {
-				r.nullable = r.nullable || rr.nullable
-				r.cyclic = rr.cyclic
-				r.node = rr.node
-				goto done
-			}
-			node = fullType(declared)
-		default:
-			r.node = node
-			goto done
-		}
+	type link struct {
+		name      string
+		nullables int
 	}
-done:
-	e.resolved[name] = r
-	return r
+	var links []link
+	var end resolvedAlias
+	onChain := map[string]int{}
+	for {
+		if r, ok := e.resolved[aliasKey{name, checking}]; ok {
+			end = r
+			break
+		}
+		if first, ok := onChain[name]; ok {
+			// Every name in the loop reaches the whole loop.
+			end = resolvedAlias{cyclic: true}
+			for _, l := range links[first:] {
+				end.nullables += l.nullables
+			}
+			for _, l := range links[first:] {
+				e.resolved[aliasKey{l.name, checking}] = end
+			}
+			links = links[:first]
+			break
+		}
+		onChain[name] = len(links)
+		current := link{name: name}
+		node := fullType(e.types[name])
+		for node != nil && node.Kind == NodeTypeNullable {
+			current.nullables++
+			node = innerType(node)
+		}
+		links = append(links, current)
+		e.followed++
+		if node != nil && node.Kind == NodeTypeRef && e.types[node.Name] != nil && !(checking && builtinName(node.Name)) {
+			name = node.Name
+			continue
+		}
+		end = resolvedAlias{node: node, last: name}
+		break
+	}
+	for i := len(links) - 1; i >= 0; i-- {
+		end.nullables += links[i].nullables
+		e.resolved[aliasKey{links[i].name, checking}] = end
+	}
+	return e.resolved[start]
+}
+
+// recordStatus classifies what a fields entry or a list element names, for the
+// stream and analytics checks. A nullable marker anywhere on the way means it
+// is not a record.
+func (e *expansion) recordStatus(node *Node) (*Node, recordResolveStatus) {
+	if node != nil && node.Kind == NodeTypeRef {
+		if builtinName(node.Name) {
+			return nil, recordNotRecord
+		}
+		if e.types[node.Name] == nil {
+			return nil, recordUnknownType
+		}
+		r := e.resolve(node.Name, true)
+		switch {
+		case r.nullables > 0:
+			return nil, recordNotRecord
+		case r.cyclic:
+			return nil, recordCyclicType
+		case r.node != nil && r.node.Kind == NodeTypeRef && !builtinName(r.node.Name):
+			return nil, recordUnknownType
+		}
+		node = r.node
+	}
+	if node == nil || node.Kind != NodeTypeRecord {
+		return nil, recordNotRecord
+	}
+	return node, recordResolved
+}
+
+// typedField follows a field's type through alias chains and nullable markers,
+// so cycles and unknown types are classified before the single-nullable limit
+// applies to the resolved chain.
+func (e *expansion) typedField(node *Node) (*Node, int, typeResolveStatus) {
+	nullables := 0
+	for node != nil && node.Kind == NodeTypeNullable {
+		nullables++
+		node = innerType(node)
+	}
+	if node == nil || node.Kind != NodeTypeRef || builtinName(node.Name) {
+		return node, nullables, typeResolved
+	}
+	if e.types[node.Name] == nil {
+		return node, nullables, typeUnknown
+	}
+	r := e.resolve(node.Name, true)
+	nullables += r.nullables
+	switch {
+	case r.cyclic:
+		return nil, nullables, typeCyclic
+	case r.node != nil && r.node.Kind == NodeTypeRef && !builtinName(r.node.Name):
+		return r.node, nullables, typeUnknown
+	}
+	return r.node, nullables, typeResolved
 }
 
 // namedSize is the remembered size of one declared type's expansion. A type
@@ -271,26 +360,59 @@ func (e *expansion) fieldSize(field *Node) *typeSize {
 	return &s
 }
 
-// elemRecord resolves a list element node to the record it names, once per
-// node, keeping resolveNamedRecordType's answer and the name it followed
-// last so the renderer's cyclic check still sees it.
+// elemRecord is the record a list element stands for, written inline or named
+// through aliases, and the declaration that holds it. A nullable or cyclic
+// chain stands for no record.
 func (e *expansion) elemRecord(node *Node) (*Node, string) {
-	if r, ok := e.elems[node]; ok {
-		return r.record, r.name
+	name := ""
+	if node != nil && node.Kind == NodeTypeRef && e.types[node.Name] != nil {
+		r := e.resolve(node.Name, false)
+		if r.cyclic || r.nullables > 0 {
+			return nil, ""
+		}
+		node, name = r.node, r.last
 	}
-	record, name := resolveNamedRecordType(node, e.types)
-	e.elems[node] = elemResult{record: record, name: name}
-	return record, name
+	if node == nil || node.Kind != NodeTypeRecord {
+		return nil, ""
+	}
+	return node, name
 }
 
 // entryChars is the exact byte count the fields of one stream or analytics
-// `fields:` entry write: one line per top-level field.
+// `fields:` entry write: one line per top-level field. It is remembered for
+// each record, since many entries may name the same one.
 func (e *expansion) entryChars(record *Node) int64 {
+	if total, ok := e.entries[record]; ok {
+		return total
+	}
 	var total int64
 	for _, field := range record.Children {
-		total += int64(len("      ")) + int64(len(field.Name)) + int64(len(": ")) + e.fieldSize(field).chars + 1
+		line := int64(len("      ")) + int64(len(field.Name)) + int64(len(": ")) + 1
+		total = addCapped(total, addCapped(line, e.fieldSize(field).chars))
 	}
+	e.entries[record] = total
 	return total
+}
+
+// eventFields checks one record of an analytics event. A record of known size
+// reports the same wherever it is used, apart from the path in front, so it is
+// walked once for each depth. A cyclic one (walked is set) depends on the way
+// it was reached and is checked in place.
+func (e *expansion) eventFields(file *File, record *Node, path string, depth int, visiting, walked map[*Node]bool, forRender bool, diags *[]Diagnostic) {
+	if walked != nil {
+		checkAnalyticsRecordFields(file, e, record, path, depth, visiting, walked, forRender, diags)
+		return
+	}
+	key := walkKey{record: record, depth: depth}
+	found, ok := e.walks[key]
+	if !ok {
+		checkAnalyticsRecordFields(file, e, record, "", depth, visiting, nil, forRender, &found)
+		e.walks[key] = found
+	}
+	for _, d := range found {
+		d.Path = path + d.Path
+		*diags = append(*diags, d)
+	}
 }
 
 // charge adds expansion bytes to the file's running total and reports
@@ -322,102 +444,12 @@ func expansionDiagnostic(file *File, path string, at Range) Diagnostic {
 	}
 }
 
-// diagKey identifies one cached field-check result: the record walked, the
-// walk's mode and depth, and for a stream whether the record is the stream's
-// own fields (the envelope names are reserved only there).
-type diagKey struct {
-	node      *Node
-	forRender bool
-	top       bool
-	stream    bool
-	depth     int
-}
-
-// checkRecord returns the diagnostics one occurrence of record produces
-// under the stream or analytics field rules at the given nesting depth, with
-// paths relative to the record's use. It is called only for records whose
-// expansion is not cyclic — cycles keep the old walk, where the refusal
-// depends on the path taken — so the result depends on the record and the
-// depth alone and is computed once for each pair.
-func (e *expansion) checkRecord(file *File, record *Node, forRender, top, stream bool, depth int) []Diagnostic {
-	if depth > maxStreamFieldDepth {
-		return []Diagnostic{{
-			Code: CodeOutsideBeta, Severity: "error", File: file.Path,
-			Path: "", Range: record.Range,
-			Message: fmt.Sprintf("nesting depth exceeds %d", maxStreamFieldDepth),
-		}}
+// refusal reports the first stream or analytics use past the limit. Later uses
+// are past it too and are not walked, so one diagnostic stands for them all.
+func (e *expansion) refusal(file *File, path string, at Range) []Diagnostic {
+	if e.refused {
+		return nil
 	}
-	key := diagKey{node: record, forRender: forRender, top: top, stream: stream, depth: depth}
-	if cached, ok := e.diags[key]; ok {
-		return cached
-	}
-	var diags []Diagnostic
-	report := func(code, path string, at Range, message string) {
-		diags = append(diags, Diagnostic{
-			Code: code, Severity: "error", File: file.Path,
-			Path: path, Range: at, Message: message,
-		})
-	}
-	if len(record.Children) == 0 {
-		report(CodeEmptyRecord, "", record.Range, "must declare at least one field")
-	}
-	label := "analytics event"
-	scalars := analyticsScalarTypes
-	if stream {
-		label = "stream"
-		scalars = streamScalarTypes
-	}
-	visiting := map[*Node]bool{record: true}
-	seen := map[string]bool{}
-	for _, field := range record.Children {
-		fieldPath := "." + field.Name
-		if seen[field.Name] {
-			if stream {
-				report(CodeDuplicateName, fieldPath, field.Range, fmt.Sprintf("field %q is declared twice", field.Name))
-			} else {
-				report(CodeDuplicateName, fieldPath, field.Range, "field "+field.Name+" is declared twice")
-			}
-		}
-		seen[field.Name] = true
-		if stream {
-			if !lowerSnake.MatchString(field.Name) || len(field.Name) > 32 {
-				report(CodeInvalidName, fieldPath, field.Range, fmt.Sprintf("field name %q must be a lower_snake_case identifier of at most 32 characters", field.Name))
-			} else if isReservedStreamIdent(field.Name) {
-				report(CodeReservedName, fieldPath, field.Range, fmt.Sprintf("field name %q is reserved", field.Name))
-			} else if top && reservedStreamEnvelopeFields[field.Name] {
-				report(CodeReservedName, fieldPath, field.Range, fmt.Sprintf("field name %q is reserved for the stream envelope", field.Name))
-			}
-			if field.Default != nil {
-				report(CodeInvalidModifier, fieldPath, field.Default.Range, "default values are not allowed on stream fields")
-			}
-		} else {
-			if !lowerSnake.MatchString(field.Name) {
-				report(CodeInvalidName, fieldPath, field.Range, fmt.Sprintf("field name %q must be a lower_snake_case identifier", field.Name))
-			}
-			if field.Default != nil {
-				report(CodeInvalidModifier, fieldPath, field.Default.Range, "default values are not allowed on analytics event fields")
-			}
-		}
-		checkTypedFieldType(
-			file,
-			e.types,
-			fullType(field),
-			fieldPath,
-			label,
-			scalars,
-			visiting,
-			func(nested *Node, nestedPath string) {
-				for _, d := range e.checkRecord(file, nested, forRender, false, stream, depth+1) {
-					report(d.Code, nestedPath+d.Path, d.Range, d.Message)
-				}
-			},
-			forRender,
-			&diags,
-		)
-	}
-	if e.diags == nil {
-		e.diags = map[diagKey][]Diagnostic{}
-	}
-	e.diags[key] = diags
-	return diags
+	e.refused = true
+	return []Diagnostic{expansionDiagnostic(file, path, at)}
 }

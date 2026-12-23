@@ -594,15 +594,11 @@ func typeError(file *File, node *Node, message string) error {
 // the file's limit before anything is written; a use that passes the limit
 // is refused at this field, the place the author wrote it.
 func fieldYAML(file *File, field *Node, path string, e *expansion) (string, error) {
-	if e.fieldSize(field).cyclic {
-		var value strings.Builder
-		err := fieldYAMLLegacy(&value, file, field, e.types, map[string]bool{})
-		if err != nil {
-			return "", err
-		}
-		return value.String(), nil
+	size := e.fieldSize(field)
+	if size.cyclic {
+		return "", fieldRefusal(file, field, e, map[string]bool{}, map[*Node]bool{})
 	}
-	if !e.charge(e.fieldSize(field).chars) {
+	if !e.charge(size.chars) {
 		return "", expansionError(file, path, field.Range)
 	}
 	var value strings.Builder
@@ -618,29 +614,6 @@ func fieldYAML(file *File, field *Node, path string, e *expansion) (string, erro
 // here is part of a document the limit allows.
 func writeFieldMeta(w *strings.Builder, file *File, field *Node, e *expansion) error {
 	if err := writeType(w, file, fullType(field), e); err != nil {
-		return err
-	}
-	if field.Optional {
-		w.WriteString(", optional: true")
-	}
-	if field.Default != nil {
-		literal, err := literalYAML(file, field.Default)
-		if err != nil {
-			return err
-		}
-		w.WriteString(", default: ")
-		w.WriteString(literal)
-	}
-	w.WriteByte('}')
-	return nil
-}
-
-// fieldYAMLLegacy writes a field's metadata the way the first renderer did:
-// following every reference itself with a seen set. It is kept for cyclic
-// types, whose expansion has no remembered size but is refused at the point
-// the walk meets a name again.
-func fieldYAMLLegacy(w *strings.Builder, file *File, field *Node, types map[string]*Node, seen map[string]bool) error {
-	if err := typeYAMLLegacy(w, file, fullType(field), types, seen); err != nil {
 		return err
 	}
 	if field.Optional {
@@ -728,11 +701,11 @@ func writeType(w *strings.Builder, file *File, node *Node, e *expansion) error {
 				w.WriteString(node.Name)
 				goto done
 			}
-			resolved := e.resolve(node.Name)
+			resolved := e.resolve(node.Name, false)
 			if resolved.cyclic {
-				return typeYAMLLegacy(w, file, node, e.types, map[string]bool{})
+				return cyclicTypeError(file, node, node.Name)
 			}
-			nullable = nullable || resolved.nullable
+			nullable = nullable || resolved.nullables > 0
 			node = resolved.node
 			continue
 		case NodeTypeList:
@@ -764,13 +737,21 @@ func writeList(w *strings.Builder, file *File, node *Node, e *expansion) error {
 	element := innerType(node)
 	record, _ := e.elemRecord(element)
 	if record == nil {
-		label := "this element"
-		if element != nil && element.Name != "" {
-			label = element.Name
-		}
-		return typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", label))
+		return listElementError(file, node)
 	}
 	return writeRecord(w, file, record, e, "list", "items")
+}
+
+func listElementError(file *File, node *Node) error {
+	label := "this element"
+	if element := innerType(node); element != nil && element.Name != "" {
+		label = element.Name
+	}
+	return typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", label))
+}
+
+func cyclicTypeError(file *File, node *Node, name string) error {
+	return typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", name))
 }
 
 // writeRecord writes a record's metadata map without its closing brace: the
@@ -800,85 +781,80 @@ func writeRecord(w *strings.Builder, file *File, record *Node, e *expansion, kin
 	return nil
 }
 
-// typeYAMLLegacy writes a type expression by following every reference
-// itself, the way the first renderer did. It is kept for cyclic types: the
-// seen set stops the walk where the expansion would repeat a name, and the
-// refusal points at that name.
-func typeYAMLLegacy(w *strings.Builder, file *File, node *Node, types map[string]*Node, seen map[string]bool) error {
-	if node == nil {
-		w.WriteString("{type: string")
+// A cyclic type has no size and no YAML form. The three functions below walk
+// it for the error it ends in and write nothing. seen holds the names on the
+// current path. done holds what was walked to its end: it leads back to nothing
+// on any path, so it is not walked again and the walk costs no more than the
+// declarations it reads.
+func fieldRefusal(file *File, field *Node, e *expansion, seen map[string]bool, done map[*Node]bool) error {
+	if err := typeRefusal(file, fullType(field), e, seen, done); err != nil {
+		return err
+	}
+	if field.Default != nil {
+		if _, err := literalYAML(file, field.Default); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func typeRefusal(file *File, node *Node, e *expansion, seen map[string]bool, done map[*Node]bool) error {
+	if node == nil || done[node] {
 		return nil
 	}
 	switch node.Kind {
 	case NodeTypeNullable:
-		if err := typeYAMLLegacy(w, file, innerType(node), types, seen); err != nil {
+		if err := typeRefusal(file, innerType(node), e, seen, done); err != nil {
 			return err
 		}
-		w.WriteString(", nullable: true")
-		return nil
 	case NodeTypeList:
-		return listYAMLLegacy(w, file, node, types, seen)
-	case NodeTypeRecord:
-		return recordYAMLLegacy(w, file, node, types, "object", "fields", seen)
-	}
-	if declared := types[node.Name]; declared != nil {
-		if seen[node.Name] {
-			return typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", node.Name))
+		record, name := e.elemRecord(innerType(node))
+		if record == nil {
+			return listElementError(file, node)
 		}
-		seen[node.Name] = true
-		defer delete(seen, node.Name)
-		return typeYAMLLegacy(w, file, innerType(declared), types, seen)
+		if name != "" {
+			if seen[name] {
+				return cyclicTypeError(file, node, name)
+			}
+			seen[name] = true
+			defer delete(seen, name)
+		}
+		if err := recordRefusal(file, record, e, seen, done); err != nil {
+			return err
+		}
+	case NodeTypeRecord:
+		return recordRefusal(file, node, e, seen, done)
+	default:
+		if declared := e.types[node.Name]; declared != nil {
+			if seen[node.Name] {
+				return cyclicTypeError(file, node, node.Name)
+			}
+			seen[node.Name] = true
+			defer delete(seen, node.Name)
+			if err := typeRefusal(file, innerType(declared), e, seen, done); err != nil {
+				return err
+			}
+		}
 	}
-	w.WriteString("{type: ")
-	w.WriteString(node.Name)
+	done[node] = true
 	return nil
 }
 
-// listYAMLLegacy is listYAML from before sizes were remembered: the element
-// record resolves anew and the seen set guards the walk.
-func listYAMLLegacy(w *strings.Builder, file *File, node *Node, types map[string]*Node, seen map[string]bool) error {
-	element := innerType(node)
-	record, name := resolveNamedRecordType(element, types)
-	if record == nil {
-		label := "this element"
-		if element != nil && element.Name != "" {
-			label = element.Name
-		}
-		return typeError(file, node, fmt.Sprintf("a list of %s has no YAML form; the YAML surface declares object lists only, so give the element fields", label))
+func recordRefusal(file *File, record *Node, e *expansion, seen map[string]bool, done map[*Node]bool) error {
+	if done[record] {
+		return nil
 	}
-	if name != "" {
-		if seen[name] {
-			return typeError(file, node, fmt.Sprintf("cyclic type %q has no YAML form", name))
-		}
-		seen[name] = true
-		defer delete(seen, name)
-	}
-	return recordYAMLLegacy(w, file, record, types, "list", "items", seen)
-}
-
-// recordYAMLLegacy is recordYAML from before sizes were remembered.
-func recordYAMLLegacy(w *strings.Builder, file *File, record *Node, types map[string]*Node, kind, key string, seen map[string]bool) error {
-	w.WriteString("{type: ")
-	w.WriteString(kind)
-	w.WriteString(", ")
-	w.WriteString(key)
-	w.WriteString(": {")
 	seenFields := map[string]bool{}
-	for index, field := range record.Children {
+	for _, field := range record.Children {
 		if seenFields[field.Name] {
 			return entryError(file, field, fmt.Sprintf("field %q is declared twice", field.Name))
 		}
 		seenFields[field.Name] = true
-		if index > 0 {
-			w.WriteString(", ")
-		}
-		w.WriteString(field.Name)
-		w.WriteString(": ")
-		if err := fieldYAMLLegacy(w, file, field, types, seen); err != nil {
+		if err := fieldRefusal(file, field, e, seen, done); err != nil {
 			return err
 		}
 	}
-	w.WriteByte('}')
+	done[record] = true
 	return nil
 }
 
@@ -999,37 +975,6 @@ func renderAuth(file *File, out *yamlOut, block *Node) error {
 		return unknownEntry(file, entry)
 	}
 	return nil
-}
-
-// resolveRecordType follows named type references (including aliases) until it
-// reaches a record node, stopping on a cycle or an unknown/non-record type.
-func resolveRecordType(node *Node, types map[string]*Node) *Node {
-	record, _ := resolveNamedRecordType(node, types)
-	return record
-}
-
-// resolveNamedRecordType follows named type references to a record node and
-// also returns the last named declaration followed, so list rendering can
-// detect cycles that pass through the resolved record.
-func resolveNamedRecordType(node *Node, types map[string]*Node) (*Node, string) {
-	visited := map[string]bool{}
-	lastName := ""
-	for node != nil && node.Kind == NodeTypeRef {
-		if visited[node.Name] {
-			return nil, ""
-		}
-		visited[node.Name] = true
-		declared := types[node.Name]
-		if declared == nil {
-			return nil, ""
-		}
-		lastName = node.Name
-		node = fullType(declared)
-	}
-	if node == nil || node.Kind != NodeTypeRecord {
-		return nil, ""
-	}
-	return node, lastName
 }
 
 func renderStreams(file *File, out *yamlOut, block *Node, e *expansion) error {

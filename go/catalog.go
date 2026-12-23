@@ -185,7 +185,7 @@ var wordings = []wording{
 	},
 	{
 		Code: CodeTypeExpansionTooLarge,
-		Help: "reduce the fields the expansion writes, or shorten long field names and defaults",
+		Help: "use large types in fewer places, or shorten long field names and defaults",
 		Body: "Named types expand to their fields at every use, so a set of types that keep holding each other can grow far past the size of the file.\n\nThe YAML form has no type registry, so each use is written out in full and every character counts toward the file's limit, including long field names and long defaults. Keep a type from holding two fields of the same large type, or give the operations that share it fewer fields.",
 	},
 	{
