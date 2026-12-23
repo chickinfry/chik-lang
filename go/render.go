@@ -33,8 +33,9 @@ func renderBlock(file *File, out *yamlOut, block *Node, e *expansion) error {
 	case NodeSchemaBlock:
 		return renderSchema(file, out, block)
 	case NodeTypesBlock:
-		// YAML describes the record at each use, without a type registry.
-		return nil
+		// YAML describes the record at each use, without a type registry, so
+		// nothing is written. A declaration no reference can name is refused.
+		return checkTypeNames(file, block)
 	case NodeServicesBlock:
 		return renderServices(file, out, block, e)
 	case NodeClientsBlock:
@@ -477,7 +478,27 @@ func inlineOf(node *Node) string {
 	return "{}"
 }
 
-// declaredTypes maps each named record in the file to its declaration.
+// checkTypeNames refuses a declaration under a name the language keeps. Every
+// reference to the name means the language's own type, so the declaration has
+// no YAML form and dropping it would change what the file says.
+func checkTypeNames(file *File, block *Node) error {
+	for _, decl := range block.Children {
+		if reservedTypeName(decl.Name) {
+			return &Error{
+				Diagnostics: []Diagnostic{{
+					Code: CodeInvalidName, Severity: "error", File: file.Path,
+					Path: decl.Path, Range: decl.NameRange, Message: "type names use UpperCamelCase",
+				}},
+				Sources: map[string]string{file.Path: file.Source},
+			}
+		}
+	}
+	return nil
+}
+
+// declaredTypes maps each name a reference can stand for to its declaration.
+// A name the language keeps is left out, so every reader of this table takes
+// it as the language's own type.
 func declaredTypes(file *File) map[string]*Node {
 	types := map[string]*Node{}
 	for _, block := range file.Root.Children {
@@ -485,7 +506,9 @@ func declaredTypes(file *File) map[string]*Node {
 			continue
 		}
 		for _, decl := range block.Children {
-			types[decl.Name] = decl
+			if !reservedTypeName(decl.Name) {
+				types[decl.Name] = decl
+			}
 		}
 	}
 	return types
@@ -701,7 +724,7 @@ func writeType(w *strings.Builder, file *File, node *Node, e *expansion) error {
 				w.WriteString(node.Name)
 				goto done
 			}
-			resolved := e.resolve(node.Name, false)
+			resolved := e.resolve(node.Name)
 			if resolved.cyclic {
 				return cyclicTypeError(file, node, node.Name)
 			}

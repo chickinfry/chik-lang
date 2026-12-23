@@ -801,7 +801,7 @@ func checkStreams(file *File, e *expansion, forRender bool) []Diagnostic {
 			checkStreamRecordFields(file, e, record, fieldsEntry.Path, 1, true, &totalFields, visiting, forRender, &diags)
 		}
 	}
-	return diags
+	return UniqueDiagnostics(diags)
 }
 
 var (
@@ -893,7 +893,7 @@ func checkTypedFieldType(
 		}
 		elemRecord, status := e.recordStatus(elem)
 		// An element that leads back to this list refers to itself.
-		if elem.Kind == NodeTypeRef && e.types[elem.Name] != nil && e.resolve(elem.Name, true).node == resolved {
+		if e.holdsItself(typ) {
 			status = recordCyclicType
 		}
 		switch status {
@@ -957,6 +957,9 @@ func checkStreamRecordFields(file *File, e *expansion, record *Node, path string
 	}
 	if len(record.Children) == 0 {
 		report(CodeEmptyRecord, path, record.Range, "must declare at least one field")
+		return
+	}
+	if !e.enter(record, true, topLevel, depth) {
 		return
 	}
 	seen := map[string]bool{}
@@ -1122,25 +1125,13 @@ func checkAnalytics(file *File, e *expansion, forRender bool) []Diagnostic {
 							// An event's fields share the file's expansion
 							// limit, so a type too large to render is refused
 							// here instead of walked. A cyclic record has no
-							// size: each of its records is walked once, and the
-							// walked fields count toward the limit.
-							size := e.size(record)
-							var walked map[*Node]bool
-							fits := e.used <= e.limit
-							if size.cyclic {
-								walked = map[*Node]bool{}
-							} else {
-								fits = e.charge(e.entryChars(record))
-							}
-							if !fits {
+							// size; the walk finds the cycle.
+							if size := e.size(record); !size.cyclic && !e.charge(e.entryChars(record)) {
 								diags = append(diags, e.refusal(file, entry.Path, entry.Range)...)
 								continue
 							}
 							visiting := map[*Node]bool{record: true}
-							e.eventFields(file, record, entry.Path, 1, visiting, walked, forRender, &diags)
-							for walkedRecord := range walked {
-								e.charge(int64(len(walkedRecord.Children)) * minFieldChars)
-							}
+							checkAnalyticsRecordFields(file, e, record, entry.Path, 1, visiting, forRender, &diags)
 						default:
 							report(CodeInvalidModifier, entry.Path, entry.NameRange, "unknown analytics event setting "+entry.Name)
 						}
@@ -1154,10 +1145,10 @@ func checkAnalytics(file *File, e *expansion, forRender bool) []Diagnostic {
 			}
 		}
 	}
-	return diags
+	return UniqueDiagnostics(diags)
 }
 
-func checkAnalyticsRecordFields(file *File, e *expansion, record *Node, path string, depth int, visiting, walked map[*Node]bool, forRender bool, diags *[]Diagnostic) {
+func checkAnalyticsRecordFields(file *File, e *expansion, record *Node, path string, depth int, visiting map[*Node]bool, forRender bool, diags *[]Diagnostic) {
 	report := func(code, diagPath string, at Range, message string) {
 		*diags = append(*diags, Diagnostic{
 			Code:     code,
@@ -1176,11 +1167,8 @@ func checkAnalyticsRecordFields(file *File, e *expansion, record *Node, path str
 		report(CodeEmptyRecord, path, record.Range, "must declare at least one field")
 		return
 	}
-	if walked != nil {
-		if walked[record] {
-			return
-		}
-		walked[record] = true
+	if !e.enter(record, false, false, depth) {
+		return
 	}
 	seen := map[string]bool{}
 	for _, field := range record.Children {
@@ -1204,7 +1192,7 @@ func checkAnalyticsRecordFields(file *File, e *expansion, record *Node, path str
 			analyticsScalarTypes,
 			visiting,
 			func(nested *Node, nestedPath string) {
-				e.eventFields(file, nested, nestedPath, depth+1, visiting, walked, forRender, diags)
+				checkAnalyticsRecordFields(file, e, nested, nestedPath, depth+1, visiting, forRender, diags)
 			},
 			forRender,
 			diags,
