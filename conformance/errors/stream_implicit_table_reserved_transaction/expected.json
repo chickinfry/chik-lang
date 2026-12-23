@@ -1,0 +1,13 @@
+{
+  "diagnostics": [
+    {
+      "code": "CHK0203",
+      "severity": "error",
+      "path": "streams.transaction",
+      "range": {
+        "start": {"line": 2, "column": 3},
+        "end": {"line": 2, "column": 14}
+      }
+    }
+  ]
+}

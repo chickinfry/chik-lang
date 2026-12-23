@@ -491,7 +491,9 @@ func checkStreams(file *File, types map[string]*Node, forRender bool) []Diagnost
 			}
 
 			if effectiveTable != "" {
-				if prior, exists := seenTables[effectiveTable]; exists {
+				if isReservedTableName(effectiveTable) {
+					report(CodeReservedName, tablePath, tableRange, fmt.Sprintf("table name %q is reserved", effectiveTable))
+				} else if prior, exists := seenTables[effectiveTable]; exists {
 					report(CodeDuplicateName, tablePath, tableRange, fmt.Sprintf("table %q is already used by stream %q", effectiveTable, prior))
 				} else {
 					seenTables[effectiveTable] = stream.Name
