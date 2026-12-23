@@ -89,6 +89,8 @@ func TestQuotedAndUnknownEnums(t *testing.T) {
 		{"project realtime quoted", "chik/project.chik", "project {\n  realtime: \"chickinfry\"\n}\n", "write chickinfry instead of \"chickinfry\""},
 		{"schema profile quoted", "chik/schema.chik", "databases {\n  main {\n    profile: \"postgresql\"\n  }\n}\n", "write postgresql instead of \"postgresql\""},
 		{"schema profile unknown", "chik/schema.chik", "databases {\n  main {\n    profile: mysql\n  }\n}\n", `unknown profile "mysql"; expected one of: postgresql`},
+		{"schema profile unknown quoted", "chik/schema.chik", "databases {\n  main {\n    profile: \"mysql\"\n  }\n}\n", `unknown profile "mysql"; expected one of, without quotes: postgresql`},
+		{"project server csharp quoted", "chik/project.chik", "project {\n  server: \"csharp\"\n}\n", `write csharp instead of "csharp"`},
 		{"clients template quoted", "chik/clients.chik", "clients {\n  web: { template: \"web-typescript\", api: full }\n}\n", "write web-typescript instead of \"web-typescript\""},
 		{"clients api quoted", "chik/clients.chik", "clients {\n  web: { template: typescript, api: \"none\" }\n}\n", "write none instead of \"none\""},
 		{"auth methods quoted", "chik/auth.chik", "auth {\n  methods: [\"email-password\"]\n}\n", "write email-password instead of \"email-password\""},
@@ -222,6 +224,34 @@ func TestHyphenatedValuesAndEdgeCases(t *testing.T) {
 		}
 		if !strings.Contains(string(out), "vault:\n  secrets: \"chickinfry\"\n") {
 			t.Fatalf("rendered:\n%s", out)
+		}
+	})
+
+	t.Run("project server csharp is accepted but hidden from public list", func(t *testing.T) {
+		src := "project {\n  name: \"demo\"\n  server: csharp\n}\n"
+		file := Parse("chik/project.chik", src)
+		if len(file.Diagnostics) != 0 {
+			t.Fatalf("diagnostics: %+v", file.Diagnostics)
+		}
+		out, err := ToYAML(file)
+		if err != nil {
+			t.Fatalf("ToYAML failed: %v", err)
+		}
+		if !strings.Contains(string(out), "language: \"csharp\"\n") {
+			t.Fatalf("rendered:\n%s", out)
+		}
+		values, ok := EnumValues("project.server")
+		if !ok {
+			t.Fatal("missing project.server enum values")
+		}
+		for _, value := range values {
+			if value == "csharp" {
+				t.Fatalf("csharp must not appear in EnumValues: %v", values)
+			}
+		}
+		bad := Parse("chik/project.chik", "project {\n  server: ruby\n}\n")
+		if len(bad.Diagnostics) != 1 || strings.Contains(bad.Diagnostics[0].Message, "csharp") {
+			t.Fatalf("error message must not list hidden csharp: %+v", bad.Diagnostics)
 		}
 	})
 }
