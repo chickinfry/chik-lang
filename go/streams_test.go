@@ -432,3 +432,26 @@ func TestConvertStreamsRefusesUnknownKeysAndUnsupportedClauses(t *testing.T) {
 		})
 	}
 }
+
+func TestStreamTransactionImplicitAndExplicitTable(t *testing.T) {
+	implicit := Parse("chik/streams.chik", "streams {\n  transaction {\n    retention_days: 30\n    fields: { id: id }\n  }\n}\n")
+	if len(implicit.Diagnostics) != 1 || implicit.Diagnostics[0].Code != CodeReservedName || implicit.Diagnostics[0].Path != "streams.transaction" {
+		t.Fatalf("implicit transaction table should fail with CHK0203: %+v", implicit.Diagnostics)
+	}
+	if _, err := ToYAML(implicit); err == nil {
+		t.Fatal("ToYAML must reject implicit transaction table")
+	}
+
+	explicit := Parse("chik/streams.chik", "streams {\n  transaction {\n    table: \"tx_events\"\n    retention_days: 30\n    fields: { id: id }\n  }\n}\n")
+	if len(explicit.Diagnostics) != 0 {
+		t.Fatalf("stream named transaction with explicit table should pass: %+v", explicit.Diagnostics)
+	}
+	if _, err := ToYAML(explicit); err != nil {
+		t.Fatalf("ToYAML rejected explicit table override: %v", err)
+	}
+
+	schema := Parse("chik/schema.chik", "database {\n  profile: \"postgresql\"\n  tables {\n    transaction {\n      columns { id: { type: id, primary_key: true } }\n    }\n  }\n}\n")
+	if _, err := ToYAML(schema); err == nil || !strings.Contains(err.Error(), `table name "transaction" is reserved`) {
+		t.Fatalf("renderSchema must reject reserved table name transaction: %v", err)
+	}
+}
