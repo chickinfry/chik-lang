@@ -70,8 +70,9 @@ type sourceSpan struct {
 //	}
 func ToYAMLWithSourceMap(file *File) ([]byte, *SourceMap, error) {
 	out := &yamlOut{}
+	e := newExpansion(file)
 	for _, block := range file.Root.Children {
-		if err := renderBlock(file, out, block); err != nil {
+		if err := renderBlock(file, out, block, e); err != nil {
 			return nil, &SourceMap{file: file.Path}, err
 		}
 	}
