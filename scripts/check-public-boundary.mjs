@@ -15,7 +15,8 @@
 //
 // --history needs a complete clone. It refuses a shallow clone, grafts, and
 // replacement objects, because each one hides or swaps commits that a push
-// would still publish in full.
+// would still publish in full. It also refuses a repository with no commits, and
+// runs git without inherited GIT_* variables, which can redirect the scan.
 import { execFileSync } from "node:child_process";
 import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -37,9 +38,13 @@ const compiled = rules.rules.map((rule) => ({
 const history = process.argv.includes("--history");
 const failures = [];
 
+// GIT_GRAFT_FILE, GIT_DIR, and the like would change which history git reads.
+const gitEnv = Object.fromEntries(
+  Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith("GIT_")));
+
 function git(...args) {
   return execFileSync("git", ["--no-replace-objects", ...args],
-    { cwd: root, encoding: "utf8", maxBuffer: 4_000_000 }).trim();
+    { cwd: root, env: gitEnv, encoding: "utf8", maxBuffer: 4_000_000 }).trim();
 }
 
 function requireCompleteHistory() {
@@ -110,6 +115,10 @@ if (history) {
   // A first push publishes every commit, so scan each one, not just the tip.
   requireCompleteHistory();
   const commits = git("rev-list", "--all").split("\n").filter(Boolean);
+  if (commits.length === 0) {
+    console.error("no commits to scan: --history needs at least one commit");
+    process.exit(2);
+  }
   for (const commit of commits) {
     const files = git("ls-tree", "-r", "--name-only", commit).split("\n").filter(Boolean);
     for (const file of files) {

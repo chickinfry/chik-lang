@@ -162,8 +162,9 @@ function historyFixture() {
   return source;
 }
 
-function runHistory(dir) {
-  const result = spawnSync(process.execPath, [script, dir, "--history"], { encoding: "utf8" });
+function runHistory(dir, env = {}) {
+  const result = spawnSync(process.execPath, [script, dir, "--history"],
+    { encoding: "utf8", env: { ...process.env, ...env } });
   return { status: result.status, output: result.stdout + result.stderr };
 }
 
@@ -173,6 +174,40 @@ test("--history scans a complete clone and finds the middle commit", () => {
     const result = runHistory(dir);
     assert.notEqual(result.status, 0);
     assert.match(result.output, /B9/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("--history ignores a graft file named by the environment", () => {
+  const dir = historyFixture();
+  const outside = mkdtempSync(join(tmpdir(), "chik-boundary-"));
+  try {
+    // A graft that cuts the tip off from the commit holding the string.
+    const tip = spawnSync("git", ["rev-parse", "HEAD"], { cwd: dir, encoding: "utf8" });
+    assert.equal(tip.status, 0, tip.stderr);
+    const graftFile = join(outside, "grafts");
+    writeFileSync(graftFile, tip.stdout);
+    const result = runHistory(dir, { GIT_GRAFT_FILE: graftFile });
+    assert.equal(result.status, 1, result.output);
+    assert.match(result.output, /B9/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(outside, { recursive: true, force: true });
+  }
+});
+
+test("--history rejects a repository with no commits", () => {
+  const dir = mkdtempSync(join(tmpdir(), "chik-boundary-"));
+  try {
+    const init = spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
+    assert.equal(init.status, 0, init.stderr);
+    mkdirSync(join(dir, "security/public-boundary"), { recursive: true });
+    writeFileSync(join(dir, "security/public-boundary/rules.json"), readFileSync(rules));
+    const result = runHistory(dir);
+    assert.equal(result.status, 2, result.output);
+    assert.match(result.output, /no commits to scan/);
+    assert.doesNotMatch(result.output, /clean/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -199,7 +234,8 @@ const truncated = [
     out(copy, "replace", commits[1], commits[0]);
   }],
   ["a grafts symlink", "graft", [], (copy, out) => {
-    // A symlink to a missing file still redirects the grafts lookup.
+    // Git finds no grafts through a dangling link, so history is unchanged.
+    // The checker still rejects the link itself as a suspicious state.
     const path = out(copy, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts");
     mkdirSync(dirname(path), { recursive: true });
     symlinkSync(join(dirname(path), "missing"), path);
