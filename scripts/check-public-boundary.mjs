@@ -12,8 +12,12 @@
 // Usage:
 //   node scripts/check-public-boundary.mjs           # tracked files
 //   node scripts/check-public-boundary.mjs --history # every commit, for a first push
+//
+// --history needs a complete clone. It refuses a shallow clone, grafts, and
+// replacement objects, because each one hides or swaps commits that a push
+// would still publish in full.
 import { execFileSync } from "node:child_process";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -32,6 +36,36 @@ const compiled = rules.rules.map((rule) => ({
 
 const history = process.argv.includes("--history");
 const failures = [];
+
+function git(...args) {
+  return execFileSync("git", ["--no-replace-objects", ...args],
+    { cwd: root, encoding: "utf8", maxBuffer: 4_000_000 }).trim();
+}
+
+function requireCompleteHistory() {
+  const problems = [];
+  if (git("rev-parse", "--is-shallow-repository") !== "false") {
+    problems.push("the clone is shallow");
+  }
+  // --git-path resolves symlinks, which hides a dangling one, so the path is
+  // built on the common directory and inspected without following links.
+  const grafts = git("rev-parse", "--path-format=absolute", "--git-common-dir") + "/info/grafts";
+  let hasGrafts = false;
+  try {
+    lstatSync(grafts);
+    hasGrafts = true;
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  if (hasGrafts) problems.push("info/grafts is present");
+  const replacements = git("for-each-ref", "--format=%(refname)", "refs/replace");
+  if (replacements !== "") problems.push("refs/replace has " + replacements.split("\n").length + " ref(s)");
+  if (problems.length > 0) {
+    console.error("incomplete history: " + problems.join("; ")
+      + ". Fetch the full history and remove the grafts and replacements before running --history.");
+    process.exit(2);
+  }
+}
 
 function check(relative, text) {
   if (allow.has(relative)) return;
@@ -74,15 +108,12 @@ function walk(dir) {
 
 if (history) {
   // A first push publishes every commit, so scan each one, not just the tip.
-  const commits = execFileSync("git", ["rev-list", "--all"], { cwd: root, encoding: "utf8" })
-    .split("\n")
-    .filter(Boolean);
+  requireCompleteHistory();
+  const commits = git("rev-list", "--all").split("\n").filter(Boolean);
   for (const commit of commits) {
-    const files = execFileSync("git", ["ls-tree", "-r", "--name-only", commit], { cwd: root, encoding: "utf8" })
-      .split("\n")
-      .filter(Boolean);
+    const files = git("ls-tree", "-r", "--name-only", commit).split("\n").filter(Boolean);
     for (const file of files) {
-      const text = execFileSync("git", ["show", commit + ":" + file], { cwd: root, encoding: "utf8", maxBuffer: 4_000_000 });
+      const text = git("show", commit + ":" + file);
       check(file, text);
     }
   }

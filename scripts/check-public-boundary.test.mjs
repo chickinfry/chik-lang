@@ -2,9 +2,9 @@
 // Tests the public boundary check. A check that never rejects anything would
 // report success while leaking, so each rule class is exercised here.
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -18,7 +18,7 @@ function fixture(content) {
   mkdirSync(join(dir, "scripts"), { recursive: true });
   mkdirSync(join(dir, "security/public-boundary"), { recursive: true });
   writeFileSync(join(dir, "scripts/check-public-boundary.mjs"), `import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const rules = JSON.parse(readFileSync(join(root, "security/public-boundary/rules.json"), "utf8"));
@@ -132,3 +132,99 @@ test("editor build output under editors/ is skipped", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// Build a repository whose middle commit alone holds a forbidden string, so
+// a scan that sees only the tip, or only part of the history, reports clean.
+function historyFixture() {
+  const source = mkdtempSync(join(tmpdir(), "chik-boundary-"));
+  const git = (cwd, ...args) => spawnSync("git", args, { cwd, encoding: "utf8" });
+  const out = (cwd, ...args) => {
+    const result = git(cwd, ...args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const commit = (message) => {
+    git(source, "add", "-A");
+    out(source, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+      "-c", "commit.gpgsign=false", "commit", "-q", "-m", message);
+  };
+  out(source, "init", "-q", "-b", "main");
+  mkdirSync(join(source, "security/public-boundary"), { recursive: true });
+  writeFileSync(join(source, "security/public-boundary/rules.json"), readFileSync(rules));
+  mkdirSync(join(source, "spec"), { recursive: true });
+  writeFileSync(join(source, "spec/sample.md"), "The grammar defines records and unions.\n");
+  commit("Add the sample");
+  writeFileSync(join(source, "spec/sample.md"), "Tracked as " + probe("ABC", "-", "123") + ".\n");
+  commit("Add a note");
+  writeFileSync(join(source, "spec/sample.md"), "The grammar defines records and unions.\n");
+  commit("Remove the note");
+  assert.equal(out(source, "rev-list", "--count", "HEAD"), "3");
+  return source;
+}
+
+function runHistory(dir) {
+  const result = spawnSync(process.execPath, [script, dir, "--history"], { encoding: "utf8" });
+  return { status: result.status, output: result.stdout + result.stderr };
+}
+
+test("--history scans a complete clone and finds the middle commit", () => {
+  const dir = historyFixture();
+  try {
+    const result = runHistory(dir);
+    assert.notEqual(result.status, 0);
+    assert.match(result.output, /B9/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Each case below truncates or rewrites what the history scan walks. A
+// complete copy of the same repository fails with B9, so reporting clean
+// here means the scan silently missed a commit a first push would publish.
+const truncated = [
+  ["a shallow clone", "shallow", ["--depth=1"], (copy, out) => {
+    assert.equal(out(copy, "rev-parse", "--is-shallow-repository"), "true");
+  }],
+  ["grafts", "graft", [], (copy, out) => {
+    // Cut the tip off from its parents, as a graft that drops history does.
+    const tip = out(copy, "rev-parse", "HEAD");
+    const path = out(copy, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts");
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, tip + "\n");
+    assert.equal(out(copy, "rev-list", "--count", "HEAD"), "1");
+  }],
+  ["replacement objects", "replace", [], (copy, out) => {
+    const commits = out(copy, "rev-list", "HEAD").split("\n");
+    // Stand a clean commit in for the one that holds the forbidden string.
+    out(copy, "replace", commits[1], commits[0]);
+  }],
+  ["a grafts symlink", "graft", [], (copy, out) => {
+    // A symlink to a missing file still redirects the grafts lookup.
+    const path = out(copy, "rev-parse", "--path-format=absolute", "--git-path", "info/grafts");
+    mkdirSync(dirname(path), { recursive: true });
+    symlinkSync(join(dirname(path), "missing"), path);
+  }],
+];
+
+for (const [what, word, cloneOptions, truncate] of truncated) {
+  test("--history rejects " + what + " instead of reporting clean", () => {
+    const source = historyFixture();
+    const copy = source + "-copy";
+    try {
+      const cloned = spawnSync("git", ["clone", "-q", ...cloneOptions, "file://" + source, copy], { encoding: "utf8" });
+      assert.equal(cloned.status, 0, cloned.stderr);
+      truncate(copy, (cwd, ...args) => {
+        const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+        assert.equal(result.status, 0, result.stderr);
+        return result.stdout.trim();
+      });
+      const scanned = runHistory(copy);
+      assert.notEqual(scanned.status, 0, scanned.output);
+      assert.match(scanned.output, new RegExp("incomplete history: .*" + word));
+      assert.doesNotMatch(scanned.output, /clean/);
+    } finally {
+      rmSync(source, { recursive: true, force: true });
+      rmSync(copy, { recursive: true, force: true });
+    }
+  });
+}
